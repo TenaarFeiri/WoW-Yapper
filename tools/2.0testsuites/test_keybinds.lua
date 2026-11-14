@@ -73,6 +73,11 @@ YapperTable.Utils = {
     DebugPrint = function() end,
     VerbosePrint = function() end,
 }
+-- Mirrors Utils:IsChatOrAnyRestriction(); wired after the table so the
+-- line-221 IsChatLockdown replacement is picked up.
+YapperTable.Utils.IsChatOrAnyRestriction = function()
+    return YapperTable.Utils:IsChatLockdown()
+end
 YapperTable.Events = {
     Register = function() end,
 }

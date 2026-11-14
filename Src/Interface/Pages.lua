@@ -57,6 +57,10 @@ function Interface:CreateChannelOverrideControls(parent, cursor)
         self:SetLocalPath({ "EditBox", "ChannelTextColors", key }, color)
     end
 
+    -- Forward-declared: resetAllChannelColors calls refreshRows, whose
+    -- definition needs the row helpers below.
+    local refreshRows
+
     local function resetAllChannelColors()
         for _, option in ipairs(CHANNEL_OVERRIDE_OPTIONS) do
             local def = self:GetDefaultPath({ "EditBox", "ChannelTextColors", option.key })
@@ -115,7 +119,7 @@ function Interface:CreateChannelOverrideControls(parent, cursor)
         return "blizzard" -- default
     end
 
-    local function refreshRows()
+    refreshRows = function()
         local master = getMaster()
         for _, row in ipairs(rows) do
             local isMaster = (row.key == master)
@@ -249,11 +253,11 @@ function Interface:CreateChannelOverrideControls(parent, cursor)
             end
 
             -- Reset mode back to custom.
-            root.EditBox.ChannelColorMode = Utils:EnsureTable(root.EditBox.ChannelColorMode)
-            root.EditBox.ChannelColorMode[option.key] = "custom"
-            root._themeOverrides = Utils:EnsureTable(root._themeOverrides)
-            root._themeOverrides[option.key] = nil
-            _G.YapperLocalConf = root
+            self:SetLocalPath({ "EditBox", "ChannelColorMode", key }, "custom")
+            local overrideRoot = (root.System and root.System.UseGlobalProfile == true) and _G.YapperDB or root
+            if type(overrideRoot._themeOverrides) == "table" then
+                overrideRoot._themeOverrides[key] = nil
+            end
 
             -- Force UI refresh and reapply to live overlay.
             refreshRows()

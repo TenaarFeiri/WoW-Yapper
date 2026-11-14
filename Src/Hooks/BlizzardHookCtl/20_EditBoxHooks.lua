@@ -65,28 +65,28 @@ function EditBox:HookBlizzardEditBox(blizzEditBox)
         -- a draft saved due to lockdown (the draft should take
         -- precedence).
         if YapperTable.Utils and YapperTable.Utils:IsChatLockdown() then
-            local ct = c.chatType or (eb.GetAttribute and eb:GetAttribute("chatType"))
+            -- Cache-only under enforcement: GetAttribute/languageID reads on
+            -- the native box can themselves latch secrets while a
+            -- restriction is active. The hook's `value` argument already
+            -- populated the cache for every observed write.
+            local ct = c.chatType
             -- A whisper sent through the native box under restriction can
             -- poison it whole-secret; comparing a secret chatType is a Lua
             -- error, so screen it the same way targets are screened.
             if ct and not YapperTable.Utils:IsSecret(ct) and ct ~= "BN_WHISPER" then
-                -- The cache is already secret-quarantined; the raw GetAttribute
-                -- fallbacks are not, so sanitize them before the value can reach
-                -- LastUsed (and later comparisons/persistence).
+                -- The cache is already secret-quarantined.
                 local target = nil
                 if ct == "WHISPER" then
                     target = c.tellTarget
-                        or (eb.GetAttribute and YapperTable.Utils:SanitizeTarget(eb:GetAttribute("tellTarget")))
                 elseif ct == "CHANNEL" then
                     target = c.channelTarget
-                        or (eb.GetAttribute and YapperTable.Utils:SanitizeTarget(eb:GetAttribute("channelTarget")))
                 end
                 -- A targeted type whose target was secret-quarantined must not
                 -- overwrite the existing sticky; skip this mirror entirely.
                 if (ct == "WHISPER" or ct == "CHANNEL") and not target then
                     return
                 end
-                local lang = c.language or eb.languageID or (eb.GetAttribute and eb:GetAttribute("language"))
+                local lang = c.language
 
                 if not self._lockdown.savedDraft then
                     self.LastUsed.chatType = ct
@@ -107,8 +107,8 @@ function EditBox:HookBlizzardEditBox(blizzEditBox)
         -- Skipped in lockdown or after an explicit user bypass.
         if key == "chatType" and value ~= "BN_WHISPER"
             and (not self.Overlay or not self.Overlay:IsShown())
-            and eb:IsShown()
-            and not (YapperTable.Utils and YapperTable.Utils:IsChatLockdown())
+            and YapperTable.Utils:SafeWidgetBoolean(eb, "IsShown") == true
+            and not (YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction())
             and not BypassEditBox() then
             local prevType = c._prevChatType
             if prevType == "BN_WHISPER" then
@@ -118,8 +118,12 @@ function EditBox:HookBlizzardEditBox(blizzEditBox)
                 -- outside the SetAttribute hook context.
                 C_Timer.After(0, function()
                     -- If the box was dismissed (Escape) rather than
-                    -- channel-switched, it's hidden by now -- bail.
-                    if not savedEB or not savedEB:IsShown() then
+                    -- channel-switched, it's hidden by now -- bail. Also
+                    -- bail under enforcement: reads/writes on the native
+                    -- box (GetText/Deactivate/SetAttribute) can latch
+                    -- secret values (#876).
+                    if not savedEB or YapperTable.Utils:IsChatOrAnyRestriction()
+                        or YapperTable.Utils:SafeWidgetBoolean(savedEB, "IsShown") ~= true then
                         self._bnetEditBox = nil
                         return
                     end
@@ -135,7 +139,8 @@ function EditBox:HookBlizzardEditBox(blizzEditBox)
                     local leftover = savedEB and savedEB.GetText and savedEB:GetText() or ""
                     leftover = leftover:match("^%s*(.-)%s*$") or ""
 
-                    if savedEB and savedEB.Deactivate and savedEB:IsShown() then
+                    if savedEB and savedEB.Deactivate
+                        and YapperTable.Utils:SafeWidgetBoolean(savedEB, "IsShown") == true then
                         savedEB:Deactivate()
                     end
 
@@ -250,7 +255,17 @@ function EditBox:HookBlizzardEditBox(blizzEditBox)
     -- captured even if the addon targets a hidden Blizzard editbox.
     local function ForwardTextToYapper(eb, text, isInsert)
         if self._ignoreSetText then return end
-        if YapperTable.Utils and YapperTable.Utils:IsChatLockdown() then return end
+        -- Mirror/write-back is a tainted touch of the native box; hands off
+        -- while ANY restriction type is enforced, not just chat lockdown.
+        if YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction() then return end
+        -- A latched-secret text arg can't be matched/prefixed/compared --
+        -- don't adopt it (and don't write-back over it). issecretvalue is
+        -- checked first because Utils:IsSecret("") is also true, and empty
+        -- text is a valid mirror we must still forward.
+        if type(text) == "string" and issecretvalue(text) == true
+            and YapperTable.Utils and YapperTable.Utils:IsSecret(text) then
+            return
+        end
 
         local targetBox
         local state = YapperTable.State
@@ -474,6 +489,20 @@ function EditBox:HookBlizzardEditBox(blizzEditBox)
             return
         end
 
+        -- Hands off while any addon restriction is enforced: everything
+        -- below reads native state (GetName/IsShown/chatFrame fields) that
+        -- can be or become secret, and the tab-switch block writes proxy
+        -- state back onto the native box. Mark showHandled so
+        -- PLAYER_ENTERING_WORLD's hasPendingLockdown check sees the
+        -- lockdown evidence even when the start-event path never set
+        -- eventRunning/handedOff (producer removed in 4b48979).
+        if YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction() then
+            if self._lockdown then
+                self._lockdown.showHandled = true
+            end
+            return
+        end
+
         -- Skip if this editbox is being suppressed (tab click while Yapper closed)
         if self._suppressNextShowFor and blizzEditBox.GetName and blizzEditBox:GetName() == self._suppressNextShowFor then
             return
@@ -484,7 +513,7 @@ function EditBox:HookBlizzardEditBox(blizzEditBox)
         -- Show() without a user-initiated open.
         local whisperMode = GetCVar("whisperMode")
         if (whisperMode == "popout" or whisperMode == "popout_and_inline") then
-            if blizzEditBox:IsShown() then
+            if YapperTable.Utils:SafeWidgetBoolean(blizzEditBox, "IsShown") == true then
                 return
             end
         end
@@ -494,7 +523,9 @@ function EditBox:HookBlizzardEditBox(blizzEditBox)
         -- switch, not an open. (Yapper shown falls through to the tab-switch
         -- handling below.)
         local chatStyle = GetCVar("chatStyle")
-        if chatStyle == "im" and blizzEditBox:IsShown() and not (self.Overlay and self.Overlay:IsShown()) then
+        if chatStyle == "im"
+            and YapperTable.Utils:SafeWidgetBoolean(blizzEditBox, "IsShown") == true
+            and not (self.Overlay and self.Overlay:IsShown()) then
             return
         end
 
@@ -580,7 +611,7 @@ function EditBox:HookBlizzardEditBox(blizzEditBox)
         if UserBypassingYapper() then
             return
         end
-        if YapperTable.Utils and YapperTable.Utils:IsChatLockdown() then
+        if YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction() then
             return
         end
 
@@ -599,7 +630,7 @@ function EditBox:HookBlizzardEditBox(blizzEditBox)
             if UserBypassingYapper() then
                 return
             end
-            if YapperTable.Utils and YapperTable.Utils:IsChatLockdown() then
+            if YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction() then
                 return
             end
 
@@ -607,7 +638,7 @@ function EditBox:HookBlizzardEditBox(blizzEditBox)
             -- Deactivate, rapid open/close), fall back to the last active
             -- editbox instead of aborting; attributes were still written
             -- before the Hide().
-            local targetEB = blizzEditBox:IsShown() and blizzEditBox
+            local targetEB = (YapperTable.Utils:SafeWidgetBoolean(blizzEditBox, "IsShown") == true and blizzEditBox)
                 or self._lastActiveIMEditBox
                 or DEFAULT_CHAT_FRAME.editBox
             if not targetEB then
@@ -657,11 +688,12 @@ function EditBox:HookBlizzardEditBox(blizzEditBox)
             -- (DeactivateChat fires a synthetic loss on the never-focused box).
             local bypassed = BypassEditBox()
             if UserBypassingYapper() and not self._bypassOpening
+                and not (YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction())
                 and (bypassed == nil or (eb.GetName and eb:GetName() == bypassed)) then
                 SetBypassEditBox(nil)
                 SetUserBypassingYapper(false)
                 C_Timer.After(0, function()
-                    if not (YapperTable.Utils and YapperTable.Utils:IsChatLockdown()) then
+                    if not (YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction()) then
                         self:UpdateFocusOverride()
                     end
                 end)

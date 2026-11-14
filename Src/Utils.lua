@@ -125,6 +125,26 @@ function Utils:IsChatOrCombatLockdown()
     return self:IsChatLockdown() or self:IsCombatLockdown()
 end
 
+-- Chat-family restriction check: chat lockdown OR ANY active addon
+-- restriction type (Encounter/ChallengeMode/PvPMatch/Map/Combat). Plain
+-- combat lockdown is deliberately excluded: chat stays usable in combat
+-- and editbox writes only latch under the 12.x enforcement regime, so
+-- hook bodies and open/send paths gate on this rather than
+-- IsChatOrCombatLockdown (which would dead-key chat in every fight).
+function Utils:IsChatOrAnyRestriction()
+    return self:IsChatLockdown() or self:IsAnyAddOnRestriction()
+end
+
+-- Broadest restriction check: chat/combat lockdown OR ANY active addon
+-- restriction type. For paths that already treated combat lockdown as a
+-- no-touch regime (attribute sync, proxy writes, active-window claims):
+-- tainted reads/writes on Blizzard chat state can latch secret values
+-- while ANY type is enforced, so native-editbox touch points must gate on
+-- this rather than the narrower chat-only checks.
+function Utils:IsRestricted()
+    return self:IsChatOrCombatLockdown() or self:IsAnyAddOnRestriction()
+end
+
 -- Expose globally: other addons and compat patches may use this.
 _G.YAPPER_UTILS = Utils
 

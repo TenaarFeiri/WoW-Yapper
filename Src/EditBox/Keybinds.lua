@@ -31,6 +31,10 @@ Keybinds._decorSelectionObserved = false
 
 Keybinds._secureButtons = {}
 
+-- Set when overrides are dropped so the native bindings can run in secure
+-- context during enforced restrictions (see SuppressOverridesForRestrictions).
+Keybinds._overridesSuppressed = false
+
 local function LogVerbose(msg)
     YapperTable.Utils:VerbosePrint(msg)
 end
@@ -82,7 +86,11 @@ local function HandleKeybindClick(bindingName, prefillText, syncAttributes)
     local isRewhisper = (bindingName == "REPLYTELL2")
     local isReply = (bindingName == "REPLY" or isRewhisper)
 
-    local inLockdown = Utils:IsChatLockdown()
+    -- Chat lockdown OR any enforced restriction type: delegate the open to
+    -- Blizzard's own OpenChat flow. Reads (GetName/chatFrame fields) and
+    -- writes on the native box from this tainted click path can latch
+    -- secret values while enforcement is active (#876).
+    local inLockdown = Utils:IsChatOrAnyRestriction()
     if isReply and inLockdown then
         -- Do not call Blizzard's ReplyTell from this tainted click path. Its
         -- remembered-target comparison is not safe when the target is secret.
@@ -108,17 +116,22 @@ local function HandleKeybindClick(bindingName, prefillText, syncAttributes)
         -- IMPORTANT: Do not write chatType/tellTarget/channelTarget attributes
         -- during lockdown from keybind code. Those SetAttribute writes can taint
         -- the native header path (UpdateHeader) when Blizzard focuses the box.
-        -- In lockdown we delegate fully to Blizzard's own OpenChat flow.
+        -- In lockdown the native binding owns the key (our overrides were
+        -- suppressed on the restriction event) -- we don't call anything.
         if syncAttributes then
             LogVerbose("Keybind lockdown fallback: skipping SyncAttributesToBlizzard to avoid taint")
         end
 
         -- Keep OPENCHATSLASH's "/" prefill while Blizzard owns the open.
-        if prefillText and prefillText ~= "" then
-            ChatFrameUtil.OpenChat(prefillText)
-        else
-            ChatFrameUtil.OpenChat()
-        end
+        -- NOTE: we must NOT call ChatFrameUtil.OpenChat from this tainted
+        -- PostClick while restrictions are enforced: OpenChat walks secret
+        -- chat state (secret tellTarget -> UpdateHeader arithmetic, secret
+        -- dock/alert tables) and the whole chain errors on secret ops
+        -- (Stanzilla/WoWUIBugs#876). The overrides are suppressed on
+        -- lockdown start so the native binding already handled this key in
+        -- secure context; if our button still fired anyway, dead-keying is
+        -- safer than a half-broken tainted open.
+        LogVerbose(bindingName .. ": under restriction, native binding owns the key; ignoring.")
         return
     end
     
@@ -465,7 +478,52 @@ function Keybinds:UnregisterOverrides()
 
     self._registered = false
     self._pendingRegistration = false
+    self._overridesSuppressed = false
     LogVerbose("Keybind overrides unregistered")
+end
+
+--- Drop all override bindings so the NATIVE chat bindings run again.
+--- While any restriction is enforced, invoking Blizzard's OpenChat/ReplyTell
+--- from our tainted PostClick walks secret chat state (a secret tellTarget
+--- makes UpdateHeader do arithmetic on secret numbers; dock/alert tables
+--- hold secret frames) and errors -- see Stanzilla/WoWUIBugs#876. Override
+--- bindings fully suppress the native ones, so the only clean hand-off is
+--- removing our claim: the keypress then reaches Blizzard's own handler in
+--- secure context, where secret values are legal.
+--- Clear/SetOverrideBindingClick are not protected calls, so this is safe
+--- inside the restriction event's Activating window and under lockdown.
+function Keybinds:SuppressOverridesForRestrictions()
+    if self._overridesSuppressed or not self._registered then
+        return
+    end
+    for bindingName, button in pairs(self._secureButtons) do
+        if button then
+            local ok, err = pcall(ClearOverrideBindings, button)
+            if not ok then
+                LogVerbose("Failed to suppress " .. tostring(bindingName)
+                    .. ": " .. Utils:SafeToString(err))
+            end
+        end
+    end
+    self._overridesSuppressed = true
+    LogVerbose("Chat keybind overrides suppressed while restrictions are enforced")
+end
+
+--- Re-apply the overrides once nothing is restricted any more. Goes through
+--- ApplyButtonOverrides so keys yielded to active binding contexts stay
+--- yielded.
+function Keybinds:RestoreOverridesAfterRestrictions()
+    if not self._overridesSuppressed then
+        return
+    end
+    self._overridesSuppressed = false
+    for _, bindingName in ipairs(self._overrideBindings) do
+        local button = type(bindingName) == "string" and self._secureButtons[bindingName]
+        if button then
+            ApplyButtonOverrides(button, bindingName)
+        end
+    end
+    LogVerbose("Chat keybind overrides restored")
 end
 
 --- Refresh overrides (e.g., after keybind changes).

@@ -88,6 +88,9 @@ function EditBox:ClearLockdownState()
         ld.ticker = nil
     end
     ld.eventRunning = false
+    -- Consume the Show-hook lockdown evidence so PLAYER_ENTERING_WORLD's
+    -- hasPendingLockdown synthesis can't refire on a stale flag.
+    ld.showHandled = false
 end
 
 --- Return Yapper's currently visible chat editor, preferring multiline while
@@ -121,14 +124,21 @@ function EditBox:UpdateFocusOverride()
     do
         local inLockdown = YapperTable.Utils and YapperTable.Utils:IsChatLockdown()
         local inCombat = InCombatLockdown()
+        local restricted = self._restrictionArmed
+            or (YapperTable.Utils and YapperTable.Utils.IsChatOrAnyRestriction
+                and YapperTable.Utils:IsChatOrAnyRestriction())
         local activeEditor = self:GetActiveEditor()
         local editorActive = activeEditor and not self._lockdown.handedOff
 
         -- Only install CHAT_FOCUS_OVERRIDE while a Yapper editor is actually
         -- visible. Keeping it active while hidden makes ChatFrameUtil.OpenChat("")
         -- short-circuit to a hidden editor and can break addons that rely on
-        -- OpenChat + ChatFrameUtil.GetActiveWindow().
+        -- OpenChat + ChatFrameUtil.GetActiveWindow(). Never install it while a
+        -- restriction is armed/enforced: the stored reference is permanently
+        -- tainted, and OpenChat:434's read of it poisons every later
+        -- execution that reaches the secret-latched internals (#876).
         if editorActive
+            and not restricted
             and not UserBypassingYapper
             and not BypassEditBox
             and not ((inLockdown or inCombat) and not editorActive)
@@ -646,23 +656,22 @@ function EditBox:OpenBlizzardChat()
         ChatFrameUtil.ClearChatFocusOverride()
         -- In lockdown Blizzard's editbox is authoritative; do not read or
         -- write secret-sensitive attributes from this tainted callback.
-        if Utils:IsChatOrCombatLockdown() then
-            -- This OpenChat is ours, not a user open: suppress both hooks
-            -- so their bypass kick-back can't reclaim focus for Yapper.
-            self._bypassOpening = true
-            self._suppressOpenChatHook = true
-            self._suppressActivateChatHook = true
-            local okOpen, errOpen = pcall(ChatFrameUtil.OpenChat, "", eb)
-            self._suppressOpenChatHook = nil
-            self._suppressActivateChatHook = nil
-            self._bypassOpening = nil
-            -- A DeactivateChat inside OpenChat reports a focus-loss edge on
-            -- the bypassed box and the clear-poll eats the flags; re-assert.
+        if Utils:IsRestricted() then
+            -- Do NOT invoke ChatFrameUtil.OpenChat (or SetFocus) from this
+            -- tainted callback under enforcement: the call walks secret chat
+            -- state and errors inside UpdateHeader (#876), and pcall only
+            -- contains the Lua error -- the noise still reaches error
+            -- handlers. While restricted our keybind overrides are also
+            -- suppressed, so the native bindings already give the user the
+            -- Blizzard box; just mark the bypass so our hooks yield to it.
             UserBypassingYapper = true
-            if not okOpen then
-                Utils:VerbosePrint("OpenChat failed: " .. Utils:SafeToString(errOpen))
+            if eb and eb.GetName then
+                local okName, ebName = pcall(eb.GetName, eb)
+                if okName and type(ebName) == "string" then
+                    EditBox._SetBypassEditBox(ebName)
+                end
             end
-            if eb and eb.SetFocus then eb:SetFocus() end
+            Utils:VerbosePrint("Bypass requested during restrictions: press your chat key to open Blizzard's box.")
             return
         end
 

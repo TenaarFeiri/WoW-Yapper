@@ -206,10 +206,25 @@ function Emotes:IsActive()
     return self.MenuFrame and self.MenuFrame:IsShown()
 end
 
+-- Secret-regime probe: the hint/menu frames anchor to the edit box and are
+-- BackdropTemplate children of the overlay -- a latched-secret anchor rect
+-- makes our frames' geometry secret too, and Blizzard's backdrop layout
+-- (SetupTextureCoordinates) then errors inside our tainted execution (#876).
+local function AnchorRectSecret(editBox)
+    if not (editBox and editBox.GetLeft) then return false end
+    local ok, l = pcall(editBox.GetLeft, editBox)
+    if ok and issecretvalue(l) then return true end
+    local okB, b = pcall(editBox.GetBottom, editBox)
+    return okB and issecretvalue(b) or false
+end
+
 --- Shows the emote hint.
 function Emotes:ShowHint(editBox)
     self:EnsureHintUI()
     if not self.HintFrame or self.HintFrame:IsShown() or self:IsActive() then return end
+    if YapperTable.Utils and YapperTable.Utils.IsChatOrAnyRestriction
+        and YapperTable.Utils:IsChatOrAnyRestriction() then return end
+    if AnchorRectSecret(editBox) then return end
 
     self._anchorBox = editBox
 
@@ -243,6 +258,9 @@ function Emotes:OpenMenu(editBox)
     self:InitEmoteList()
     self:EnsureMenuUI()
     self:HideHint()
+    if YapperTable.Utils and YapperTable.Utils.IsChatOrAnyRestriction
+        and YapperTable.Utils:IsChatOrAnyRestriction() then return end
+    if AnchorRectSecret(editBox) then return end
     self._anchorBox = editBox
     self.ActiveFilter = ""
     self.ActiveIndex = 1

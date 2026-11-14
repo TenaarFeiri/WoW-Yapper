@@ -4,7 +4,7 @@
     checks, and config sanitisation.
 ]]
 
-local _, YapperTable = ...
+local YapperName, YapperTable = ...
 local Interface      = YapperTable.Interface
 local Utils          = YapperTable.Utils
 

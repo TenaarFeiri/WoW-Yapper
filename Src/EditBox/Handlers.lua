@@ -344,9 +344,13 @@ function EditBox:SetupOverlayScripts()
                         self._secureReplySource = nil
                         self.Language = nil
                         -- Deactivating the native box suppresses Blizzard's
-                        -- ghost editbox when switching to whisper.
+                        -- ghost editbox when switching to whisper. Under
+                        -- enforcement the Deactivate chain touches native
+                        -- state that can latch secrets -- skip it.
                         local eb      = self.OrigEditBox
-                        if eb and eb.Deactivate and eb:IsShown() then
+                        if eb and eb.Deactivate
+                            and not (YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction())
+                            and YapperTable.Utils:SafeWidgetBoolean(eb, "IsShown") == true then
                             eb:Deactivate()
                         end
                         box:SetText("")
@@ -544,14 +548,21 @@ function EditBox:SetupOverlayScripts()
             local sentTarget = YapperTable.Utils and YapperTable.Utils:SanitizeTarget(target) or nil
             if sentTarget and sentTarget ~= "" then
                 self:AddReplyTarget(sentTarget, chatType)
-                pcall(ChatFrameUtil.SetLastToldTarget, sentTarget, chatType)
+                -- Skip the shared-history write under enforcement: a tainted
+                -- write into chatEditLastTold latches as a secret and makes
+                -- Blizzard's next ReplyTell -> SetTellTarget -> UpdateHeader
+                -- chain error permanently (#876).
+                if not (YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction()) then
+                    pcall(ChatFrameUtil.SetLastToldTarget, sentTarget, chatType)
+                end
             end
             -- Replace the Yapper-stored target with the secure one so
             -- LastUsed doesn't retain a tainted copy.
             self.Target = target
         end
 
-        if self.OrigEditBox then
+        if self.OrigEditBox
+            and not (YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction()) then
             self.OrigEditBox:AddHistoryLine(text)
         end
 
@@ -854,6 +865,9 @@ function EditBox:SetupOverlayScripts()
         local isLockdownStartEvent = (event == "PLAYER_REGEN_DISABLED" or event == "CHALLENGE_MODE_START")
         local isLockdownEndEvent = (event == "PLAYER_REGEN_ENABLED" or event == "CHALLENGE_MODE_COMPLETED")
         local restrictionEnforcing = false
+        -- Any Activating/Active restriction type (not just Chat): secret chat
+        -- state can already exist, so the native bindings must own chat keys.
+        local restrictionArmed = false
 
         if event == "ENCOUNTER_STATE_CHANGED" then
             local isInProgress = select(1, ...) == true
@@ -866,6 +880,8 @@ function EditBox:SetupOverlayScripts()
             if rstates and (restrictionState == rstates.Activating
                 or restrictionState == rstates.Active) then
                 isLockdownStartEvent = true
+                restrictionArmed = true
+                self._restrictionArmed = true
                 -- Only the Chat restriction forces the handoff: other types
                 -- leave messaging usable, so they get the wrapper/focus
                 -- cleanup below plus the IsChatLockdown poll. Chat's
@@ -873,8 +889,36 @@ function EditBox:SetupOverlayScripts()
                 -- InChatMessagingLockdown is about to flip.
                 restrictionEnforcing = (rtypes ~= nil
                     and restrictionType == rtypes.Chat)
+                -- Decontaminate Blizzard's chat globals BEFORE enforcement.
+                -- Values written from tainted execution are flagged
+                -- permanently, and every secure reader of them
+                -- (OpenChat:434, ActivateChat:522/550,
+                -- SetLastActiveWindow:575) inherits the taint -- which is
+                -- how Blizzard's own chains ended up erroring on secret
+                -- state under our attribution. The poison cannot heal
+                -- itself: every Blizzard writer reads the poisoned slot
+                -- first. nil is the only untaintable write addon code can
+                -- make, and the native box keeps working with them empty
+                -- (fresh-login state); Blizzard's secure activation
+                -- repopulates them while restricted. (#876)
+                _G.CHAT_FOCUS_OVERRIDE = nil
+                _G.ACTIVE_CHAT_EDIT_BOX = nil
+                _G.LAST_ACTIVE_CHAT_EDIT_BOX = nil
+                -- The same rule sinks the old "sync our attributes in the
+                -- grace window" idea: tainted-execution SetAttribute writes
+                -- produce tainted attribute values, so UpdateHeader's
+                -- GetAttribute reads would re-taint every secure activation
+                -- for the whole restricted period. The grace window grants
+                -- legality, not cleanliness -- the only clean attribute
+                -- state is what Blizzard wrote itself, so we touch nothing.
             elseif rstates and restrictionState == rstates.Inactive then
                 isLockdownEndEvent = true
+                -- Restriction types lift independently: stay armed while any
+                -- other type is still enforced.
+                if not (YapperTable.Utils
+                        and YapperTable.Utils:IsAnyAddOnRestriction()) then
+                    self._restrictionArmed = nil
+                end
             end
         elseif event == "PLAYER_ENTERING_WORLD" then
             -- Synthesise an end event only with stale lockdown state to clean
@@ -901,6 +945,19 @@ function EditBox:SetupOverlayScripts()
                 self:SetChatCompatibilityEnabled(false)
             end
             self:UpdateFocusOverride()
+            -- While any restriction is armed/enforced, invoking Blizzard's
+            -- open/reply flow from our tainted keybind PostClick detonates on
+            -- secret state inside UpdateHeader (issue #876). Drop the
+            -- override bindings so the native bindings own the keys in
+            -- secure context. Plain combat (REGEN alone) is excluded: chat
+            -- stays usable in combat and Yapper still opens the overlay.
+            if restrictionArmed
+                or (YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction()) then
+                local kb = YapperTable.EditBox and YapperTable.EditBox.Keybinds
+                if kb and kb.SuppressOverridesForRestrictions then
+                    kb:SuppressOverridesForRestrictions()
+                end
+            end
             -- Helper: begin the deferred handoff.
             local function beginDeferredHandoff()
                 local text = self.OverlayEdit and YapperTable.Recolour.CanonicalText(self.OverlayEdit) or ""
@@ -976,6 +1033,14 @@ function EditBox:SetupOverlayScripts()
                 and not chatStillLocked and not stillRestricted then
                 self:SetChatCompatibilityEnabled(true)
             end
+            -- Hand the chat keys back to our override bindings once nothing
+            -- is restricted; the native bindings handled them meanwhile.
+            if not chatStillLocked and not stillRestricted then
+                local kb = YapperTable.EditBox and YapperTable.EditBox.Keybinds
+                if kb and kb.RestoreOverridesAfterRestrictions then
+                    kb:RestoreOverridesAfterRestrictions()
+                end
+            end
             if not chatStillLocked and type(self.ResyncFromBlizzardAfterLockdown) == "function" then
                 pcall(function() self:ResyncFromBlizzardAfterLockdown() end)
             end
@@ -991,11 +1056,18 @@ function EditBox:SetupOverlayScripts()
                         -- Chat lifted, but another restriction may still be
                         -- enforced (e.g. Map for the rest of a dungeon); keep
                         -- wrappers off until nothing is restricted.
+                        local nothingRestricted = not (YapperTable.Utils
+                            and type(YapperTable.Utils.IsAnyAddOnRestriction) == "function"
+                            and YapperTable.Utils:IsAnyAddOnRestriction())
                         if type(self.SetChatCompatibilityEnabled) == "function"
-                            and not (YapperTable.Utils
-                                and type(YapperTable.Utils.IsAnyAddOnRestriction) == "function"
-                                and YapperTable.Utils:IsAnyAddOnRestriction()) then
+                            and nothingRestricted then
                             self:SetChatCompatibilityEnabled(true)
+                        end
+                        if nothingRestricted then
+                            local kb = YapperTable.EditBox and YapperTable.EditBox.Keybinds
+                            if kb and kb.RestoreOverridesAfterRestrictions then
+                                kb:RestoreOverridesAfterRestrictions()
+                            end
                         end
                         if type(self.ResyncFromBlizzardAfterLockdown) == "function" then
                             pcall(function() self:ResyncFromBlizzardAfterLockdown() end)

@@ -1023,7 +1023,9 @@ function Multiline:Enter(text, chatType, language, target)
 	-- Yapper's overlay. Hide it for the duration of multiline so it doesn't
 	-- show through. Exit() re-shows it when we return to the overlay.
 	-- _proxyPrevState is preserved so EditBox:Hide can still restore it.
-	if eb and eb._proxyOrigEditBox then
+	-- Skipped under enforcement: the Deactivate chain touches native state.
+	if eb and eb._proxyOrigEditBox
+		and not (YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction()) then
 		pcall(function() eb._proxyOrigEditBox:Deactivate() end)
 	end
 

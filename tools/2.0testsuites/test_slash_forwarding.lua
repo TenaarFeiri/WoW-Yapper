@@ -70,6 +70,17 @@ local YapperTable = {
     Utils = {
         IsChatLockdown = function() return false end,
         IsCombatLockdown = function() return inCombat end,
+        SafeWidgetBoolean = function(_, widget, method)
+            if not widget or type(method) ~= "string" then return nil end
+            local fn = widget[method]
+            if type(fn) ~= "function" then return nil end
+            local ok, raw = pcall(fn, widget)
+            if not ok then return nil end
+            local ok2, result = pcall(function(v) return v and true or false end, raw)
+            if not ok2 then return nil end
+            return result
+        end,
+        IsAnyAddOnRestriction = function() return false end,
         IsSecret = function() return false end,
         Print = function(_, preset, ...)
             printedLine = table.concat({ preset, ... }, " ")
@@ -83,6 +94,11 @@ local YapperTable = {
         },
     },
 }
+-- Mirrors Utils:IsChatOrAnyRestriction() — wired after the table so the
+-- local is in scope and the test-7 IsChatLockdown replacement is picked up.
+YapperTable.Utils.IsChatOrAnyRestriction = function()
+    return YapperTable.Utils:IsChatLockdown() or YapperTable.Utils:IsAnyAddOnRestriction()
+end
 
 _G.hash_SecureCmdList = {}
 _G.hash_SlashCmdList = {}

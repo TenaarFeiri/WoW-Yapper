@@ -329,8 +329,14 @@ end
 
 local function GetLabelUsableWidth(self)
     if not self or not self.LabelBg then return 80 end
-    local rawWidth = self.LabelBg:GetWidth() or 100
-    return math_max(40, rawWidth - 10)
+    -- Secret latched geometry persists past the restriction that produced
+    -- it (anchored rects stay secret until Blizzard rewrites them), so the
+    -- width read itself needs the same screening as the text path.
+    local rawWidth = self.LabelBg:GetWidth()
+    if not IsUsableNumber(rawWidth) then rawWidth = 100 end
+    -- Never wider than the background: the label must not draw over the
+    -- typed text to its right.
+    return math_min(rawWidth, math_max(40, rawWidth - 10))
 end
 
 local function ResetLabelToBaseFont(self)
@@ -388,7 +394,11 @@ local function TruncateLabelToWidth(fontString, text, maxWidth)
 
     local result
     fontString:SetText(text)
-    if (fontString:GetStringWidth() or 0) <= maxWidth then
+    -- A secret width (secret text was SetText'd upstream) can't be
+    -- compared; treat it as zero-width/fits rather than erroring.
+    local sw = fontString:GetStringWidth()
+    if not IsUsableNumber(sw) then sw = 0 end
+    if sw <= maxWidth then
         result = text
     else
         local truncated = text
@@ -396,7 +406,9 @@ local function TruncateLabelToWidth(fontString, text, maxWidth)
             truncated = truncated:sub(1, #truncated - 1)
             local candidate = truncated .. "..."
             fontString:SetText(candidate)
-            if (fontString:GetStringWidth() or 0) <= maxWidth then
+            local cw = fontString:GetStringWidth()
+            if not IsUsableNumber(cw) then cw = 0 end
+            if cw <= maxWidth then
                 result = candidate
                 break
             end
@@ -437,7 +449,9 @@ local function FitLabelFontToWidth(self, text, maxWidth)
     end
 
     fontString:SetText(text)
-    if (fontString:GetStringWidth() or 0) <= maxWidth then
+    local fitW = fontString:GetStringWidth()
+    if not IsUsableNumber(fitW) then fitW = 0 end
+    if fitW <= maxWidth then
         if key then LabelFitCachePut(key, size) end
         return true
     end
@@ -452,7 +466,9 @@ local function FitLabelFontToWidth(self, text, maxWidth)
         targetSize = targetSize - 1
         fontString:SetFont(face, targetSize, flags or "")
         fontString:SetText(text)
-        if (fontString:GetStringWidth() or 0) <= maxWidth then
+        local tw = fontString:GetStringWidth()
+        if not IsUsableNumber(tw) then tw = 0 end
+        if tw <= maxWidth then
             if key then LabelFitCachePut(key, targetSize) end
             return true
         end
@@ -561,18 +577,29 @@ function EditBox:_PresentHint(hint)
         end
     end
 
-    local hintWidth = math.ceil((text:GetStringWidth() or 0) + 12)
-    local hintHeight = math_max(20, (text:GetStringHeight() or 0) + 8)
+    -- Geometry reads can return secret numbers while latched rect state
+    -- persists on the anchor chain; screen each before arithmetic.
+    local hintW = text:GetStringWidth()
+    if not IsUsableNumber(hintW) then hintW = 0 end
+    local hintH = text:GetStringHeight()
+    if not IsUsableNumber(hintH) then hintH = 0 end
+    local hintWidth = math.ceil(hintW + 12)
+    local hintHeight = math_max(20, hintH + 8)
     hint:SetSize(hintWidth, hintHeight)
 
-    local screenW = UIParent:GetWidth() or 1024
-    local screenH = UIParent:GetHeight() or 768
-    local overlayLeft = self.Overlay:GetLeft() or 0
-    local overlayRight = self.Overlay:GetRight()
-        or (overlayLeft + (self.Overlay:GetWidth() or 0))
-    local overlayBottom = self.Overlay:GetBottom() or 0
-    local overlayTop = self.Overlay:GetTop()
-        or (overlayBottom + (self.Overlay:GetHeight() or 0))
+    local function safeDim(read, fallback)
+        local v = read
+        if not IsUsableNumber(v) then v = fallback end
+        return v
+    end
+    local screenW = safeDim(UIParent:GetWidth(), 1024)
+    local screenH = safeDim(UIParent:GetHeight(), 768)
+    local overlayLeft = safeDim(self.Overlay:GetLeft(), 0)
+    local overlayRight = safeDim(self.Overlay:GetRight(),
+        overlayLeft + safeDim(self.Overlay:GetWidth(), 0))
+    local overlayBottom = safeDim(self.Overlay:GetBottom(), 0)
+    local overlayTop = safeDim(self.Overlay:GetTop(),
+        overlayBottom + safeDim(self.Overlay:GetHeight(), 0))
 
     local x
     if overlayRight + MULTILINE_HINT_GAP + hintWidth
@@ -649,7 +676,10 @@ local function UpdateLabelBackgroundForText(self, text)
     ebWidth = ebWidth or 350
     local maxAllowed = math.floor(ebWidth * 0.28)
     local basePad = (cfg.LabelPadding and tonumber(cfg.LabelPadding)) or 20
-    -- Measure raw width at the current font.
+    -- Measure raw width at the current font. Clear the wrap constraint
+    -- first so a stale width from the previous refresh can't shrink the
+    -- measurement (and therefore the background) on reopen.
+    self.ChannelLabel:SetWidth(0)
     self.ChannelLabel:SetText(text)
     local measuredWidth = self.ChannelLabel:GetStringWidth()
     local rawWidth = IsUsableNumber(measuredWidth) and measuredWidth or 0
@@ -706,10 +736,12 @@ function EditBox:CreateOverlay()
     labelBg:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
     labelBg:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
     labelBg:SetWidth(100) -- will be recalculated on show
+    labelBg:SetClipsChildren(true)
 
     local labelFs = labelBg:CreateFontString(nil, "OVERLAY", "ChatFontNormal")
     labelFs:SetPoint("CENTER", labelBg, "CENTER", 0, 0)
     labelFs:SetJustifyH("CENTER")
+    labelFs:SetWordWrap(false)
 
     -- Input EditBox (right portion)
     local edit = CreateFrame("EditBox", "YapperOverlayEditBox", frame)

@@ -331,6 +331,95 @@ Migrations:MigrateMisspellingColour({}, "DB")
 check("no Spellcheck key doesn't crash", true)
 
 -- ===========================================================================
+-- Test 12: ChannelColorMode ignores empty per-character proxy tables
+-- ===========================================================================
+print("\nTest 12: ChannelColorMode with only empty proxy tables")
+
+Migrations = LoadMigrations()
+printLog = {}
+
+local proxyConfig = {
+    System = {},
+    EditBox = {
+        ChannelColorMode = {},
+        ChannelTextColors = {
+            SAY = {}, YELL = {}, PARTY = {}, WHISPER = {}, BN_WHISPER = {},
+            CHANNEL = {}, CLUB = {}, INSTANCE_CHAT = {}, RAID = {},
+            RAID_WARNING = {},
+        },
+    },
+}
+
+Migrations:MigrateChannelColorMode(proxyConfig, "LOCAL")
+check("proxy-only: ChannelColorMode left untouched",
+    next(proxyConfig.EditBox.ChannelColorMode) == nil)
+check("proxy-only: nothing logged", #printLog == 0)
+
+-- ===========================================================================
+-- Test 13: a real stored colour is evidence and migrates the full table
+-- ===========================================================================
+print("\nTest 13: ChannelColorMode migrates real stored colours past proxies")
+
+Migrations = LoadMigrations()
+printLog = {}
+
+local mixedConfig = {
+    System = {},
+    EditBox = {
+        ChannelColorMode = {},
+        ChannelTextColors = {
+            SAY = {},
+            YELL = { r = 0.2, g = 0.9, b = 0.4 },  -- real non-default colour
+            PARTY = {}, WHISPER = {}, BN_WHISPER = {}, CHANNEL = {},
+            CLUB = {}, INSTANCE_CHAT = {}, RAID = {}, RAID_WARNING = {},
+        },
+    },
+}
+
+Migrations:MigrateChannelColorMode(mixedConfig, "LOCAL")
+check("YELL mode is custom (real colour differs from default)",
+    mixedConfig.EditBox.ChannelColorMode.YELL == "custom")
+check("SAY mode is blizzard (empty proxy is not evidence)",
+    mixedConfig.EditBox.ChannelColorMode.SAY == "blizzard")
+
+-- ===========================================================================
+-- Test 14: LOCAL + UseGlobalProfile clears poisoned ChannelColorMode
+-- ===========================================================================
+print("\nTest 14: LOCAL + UseGlobalProfile clears poisoned ChannelColorMode")
+
+Migrations = LoadMigrations()
+
+local globalConf = {
+    System = { UseGlobalProfile = true },
+    EditBox = { ChannelColorMode = { SAY = "custom", YELL = "custom" } },
+}
+Migrations:MigrateChannelColorMode(globalConf, "LOCAL")
+check("global-profile LOCAL: ChannelColorMode cleared",
+    globalConf.EditBox.ChannelColorMode == nil)
+
+-- Same poisoned table under DB is legitimate data and stays.
+Migrations = LoadMigrations()
+local dbConf = {
+    System = { UseGlobalProfile = true },
+    EditBox = { ChannelColorMode = { SAY = "custom", YELL = "custom" } },
+}
+Migrations:MigrateChannelColorMode(dbConf, "DB")
+check("DB type keeps populated mode table",
+    type(dbConf.EditBox.ChannelColorMode) == "table"
+    and dbConf.EditBox.ChannelColorMode.SAY == "custom")
+
+-- LOCAL without the global-profile flag keeps its own values.
+Migrations = LoadMigrations()
+local localConf = {
+    System = { UseGlobalProfile = false },
+    EditBox = { ChannelColorMode = { SAY = "custom", YELL = "custom" } },
+}
+Migrations:MigrateChannelColorMode(localConf, "LOCAL")
+check("LOCAL non-global keeps populated mode table",
+    type(localConf.EditBox.ChannelColorMode) == "table"
+    and localConf.EditBox.ChannelColorMode.SAY == "custom")
+
+-- ===========================================================================
 -- Results
 -- ===========================================================================
 print("\n" .. string.rep("-", 50))

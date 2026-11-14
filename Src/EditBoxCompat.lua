@@ -247,19 +247,24 @@ function EditBox:_SyncActiveChatWindow()
         -- im-mode ChooseBoxForSend/SetLastActiveWindow paths treat it as a
         -- real window box (including previousValue:Hide()). disableActivate
         -- blocks Blizzard's writers, but a direct global write can still land
-        -- here -- hand it back to the default box when we spot it.
-        local lastActive = _G.LAST_ACTIVE_CHAT_EDIT_BOX
-        if lastActive == self.OverlayEdit or (multilineEdit and lastActive == multilineEdit) then
-            _G.LAST_ACTIVE_CHAT_EDIT_BOX = DEFAULT_CHAT_FRAME.editBox
+        -- here -- hand it back to the default box when we spot it. Skipped
+        -- while a restriction is armed: the Activating sweep already cleared
+        -- the slots and any reference we write here is tainted.
+        if not self._restrictionArmed then
+            local lastActive = _G.LAST_ACTIVE_CHAT_EDIT_BOX
+            if lastActive == self.OverlayEdit or (multilineEdit and lastActive == multilineEdit) then
+                _G.LAST_ACTIVE_CHAT_EDIT_BOX = DEFAULT_CHAT_FRAME.editBox
+            end
         end
 
         local activeEditor = self.GetActiveEditor and self:GetActiveEditor()
         local desired = activeEditor
         if self._chatCompatEnabled == false
             or (self._lockdown and self._lockdown.handedOff)
+            or self._restrictionArmed
             or (self._UserBypassingYapper and self._UserBypassingYapper())
             or (self._BypassEditBox and self._BypassEditBox())
-            or (YapperTable.Utils and YapperTable.Utils:IsChatLockdown()) then
+            or (YapperTable.Utils and YapperTable.Utils:IsRestricted()) then
             desired = nil
         end
 
@@ -310,7 +315,11 @@ function EditBox:_SyncActiveChatWindow()
             self._syncDisplace = nil
             -- Skip when the displaced box was legitimately re-activated in
             -- the meantime: it is then the active window on its own merit.
-            if displace and ChatFrameUtil.GetActiveWindow() ~= displace then
+            -- Skip too while restricted: the Deactivate chain touches
+            -- native state that can latch secrets.
+            if displace
+                and not (YapperTable.Utils and YapperTable.Utils:IsRestricted())
+                and ChatFrameUtil.GetActiveWindow() ~= displace then
                 local dok, derr = pcall(ChatFrameUtil.DeactivateChat, displace)
                 if not dok and YapperTable.Utils then
                     YapperTable.Utils:VerbosePrint("DeactivateChat failed: " .. YapperTable.Utils:SafeToString(derr))

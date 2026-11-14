@@ -50,6 +50,8 @@ GATING_FROM_ROOT=(
     test_toast
     test_sendposts_strip
     test_shadow_tint
+    test_label_layout
+    test_minimap_button
     test_help_content
 )
 

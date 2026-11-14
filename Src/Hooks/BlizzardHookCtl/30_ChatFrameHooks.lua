@@ -31,7 +31,7 @@ local function OpenBnetAccountWhisper(bnetAccountID, chatFrame, name)
         return
     end
 
-    if utils and utils.IsChatLockdown and utils:IsChatLockdown() then
+    if utils and utils.IsChatOrAnyRestriction and utils:IsChatOrAnyRestriction() then
         return
     end
 
@@ -248,10 +248,11 @@ function EditBox:HookAllChatFrames()
                 self._suppressOpenChatHook = nil
                 return
             end
-            if YapperTable.Utils and YapperTable.Utils:IsChatLockdown() then
-                -- Hands-off in lockdown: Blizzard owns OpenChat/ActivateChat/
-                -- ParseText end-to-end to minimize taint spread.
-                TriggerTrace("ChatFrameUtil.OpenChat.PassToBlizzard", "reason=lockdown")
+            if YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction() then
+                -- Hands-off under enforcement: Blizzard owns
+                -- OpenChat/ActivateChat/ParseText end-to-end to minimize
+                -- taint spread (any restriction type, not just chat).
+                TriggerTrace("ChatFrameUtil.OpenChat.PassToBlizzard", "reason=restricted")
                 return
             end
 
@@ -440,6 +441,14 @@ function EditBox:HookAllChatFrames()
             description._yapperWrapped = true
 
             description.responder = function(data, menuInputData, menuProxy)
+                -- Under enforcement just run Blizzard's responder: the
+                -- override juggling and CaptureMenuSelection reads
+                -- (GetChatType/GetAttribute) can latch secrets.
+                if YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction() then
+                    local okOrig, resultOrig = pcall(orig, data, menuInputData, menuProxy)
+                    if not okOrig then return nil end
+                    return resultOrig
+                end
                 local hadOverride = _G.CHAT_FOCUS_OVERRIDE
                 _G.CHAT_FOCUS_OVERRIDE = nil
                 -- Suppress our OpenChat hook while the menu responder runs
@@ -580,6 +589,9 @@ function EditBox:HookAllChatFrames()
             end
 
             if self._closing then return end
+            -- Hands off under enforcement: focus edges and proxy re-shows
+            -- touch native state that can latch secrets.
+            if YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction() then return end
             -- A deactivated native box lost focus: deliver the edge so
             -- watched Blizzard boxes can clear bypass. Our own editors'
             -- Deactivate is a stub that keeps focus, so they are excluded.
@@ -601,7 +613,7 @@ function EditBox:HookAllChatFrames()
                         if not (self.GetActiveEditor and self:GetActiveEditor()) then return end
                         if self._chatCompatEnabled == false then return end
                         if UserBypassingYapper() then return end
-                        if YapperTable.Utils and YapperTable.Utils:IsChatLockdown() then return end
+                        if YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction() then return end
                         self:UpdateFocusOverride()
                     end)
                 end
@@ -620,12 +632,16 @@ function EditBox:HookAllChatFrames()
             -- it here.
             if editBox == self.OverlayEdit
                 or (YapperTable.Multiline and editBox == YapperTable.Multiline.EditBox) then
-                if self.UpdateFocusOverride then
+                if self.UpdateFocusOverride
+                    and not (YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction()) then
                     self:UpdateFocusOverride()
                 end
                 return
             end
             if not editBox or not editBox.GetName then return end
+            -- Hands off under enforcement: name reads and focus-edge fan-out
+            -- touch native state that can latch secrets.
+            if YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction() then return end
             local name = editBox:GetName()
             if not name or not name:match("ChatFrame%d+EditBox") then return end
 
@@ -634,7 +650,7 @@ function EditBox:HookAllChatFrames()
             -- bypassed Blizzard box alike.
             self:_NotifyFocusStolen(editBox)
 
-            if YapperTable.Utils and YapperTable.Utils:IsChatLockdown() then
+            if YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction() then
                 return
             end
             if UserBypassingYapper() then return end
@@ -648,7 +664,7 @@ function EditBox:HookAllChatFrames()
                     if not (self.Overlay and self.Overlay:IsShown()) then return end
                     if self._chatCompatEnabled == false then return end
                     if UserBypassingYapper() then return end
-                    if YapperTable.Utils and YapperTable.Utils:IsChatLockdown() then return end
+                    if YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction() then return end
                     self:UpdateFocusOverride()
                 end)
                 return
@@ -665,7 +681,7 @@ function EditBox:HookAllChatFrames()
                 self:_IMPushActive(editBox)
                 C_Timer.After(0, function()
                     if self.Overlay and self.Overlay:IsShown() then return end
-                    if YapperTable.Utils and YapperTable.Utils:IsChatLockdown() then return end
+                    if YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction() then return end
                     if UserBypassingYapper() then return end
                     -- Bypass setup window: ActivateChat's own bookkeeping
                     -- (DeactivateChat on ACTIVE_CHAT_EDIT_BOX) can clear the
@@ -700,9 +716,9 @@ function EditBox:HookAllChatFrames()
             target = YapperTable.Utils and YapperTable.Utils:SanitizeTarget(target) or nil
             TriggerTrace("ChatFrameUtil.SendTell", string.format("target=%s frame=%s",
                 SafeToString(target), SafeToString(chatFrame and chatFrame.GetName and chatFrame:GetName() or nil)))
-            -- Unusable input or lockdown: leave Blizzard's box as-is.
+            -- Unusable input or restriction: leave Blizzard's box as-is.
             if type(target) ~= "string" or target == "" then return end
-            if YapperTable.Utils and YapperTable.Utils:IsChatLockdown() then return end
+            if YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction() then return end
 
             local blizzBox = chatFrame and chatFrame.editBox
             if not self:IsNativeChatEditBox(blizzBox) then
@@ -769,7 +785,7 @@ function EditBox:HookAllChatFrames()
             target = YapperTable.Utils and YapperTable.Utils:SanitizeTarget(target) or nil
             TriggerTrace("ChatFrameUtil.SendBNetTell", string.format("target=%s", SafeToString(target)))
             if type(target) ~= "string" or target == "" then return end
-            if YapperTable.Utils and YapperTable.Utils:IsChatLockdown() then return end
+            if YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction() then return end
 
             local blizzBox = ChatFrameUtil.GetActiveWindow()
             if not self:IsNativeChatEditBox(blizzBox) then
@@ -824,6 +840,9 @@ function EditBox:HookAllChatFrames()
     -- YapperOverlayEditBox and failing SetFocus.
     if not self._insertLinkHooked then
         local function OnInsertLink(text)
+            -- Hands off under enforcement: focus assertion and the
+            -- self:Show fallback touch native state.
+            if YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction() then return end
             -- Keep the editor Blizzard routed to focused -- important for
             -- multiline, whose frame replaces the hidden overlay while the
             -- link API runs.
@@ -1106,6 +1125,11 @@ function EditBox:HookAllChatFrames()
         hooksecurefunc("FCF_Tab_OnClick", function(tab, button)
             if button ~= "LeftButton" then return end
 
+            -- Hands off under enforcement: hook installation (ReadFocus ->
+            -- HasFocus), chatType/chatTarget reads and the switch apply all
+            -- touch native state that can latch secrets.
+            if YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction() then return end
+
             local chatFrame = FCF_GetChatFrameByID(tab:GetID())
             if not chatFrame then return end
             EnsureEditBoxHooked(chatFrame.editBox)
@@ -1181,8 +1205,11 @@ function EditBox:HookAllChatFrames()
         local editBox = self
         hooksecurefunc("FCF_MaximizeFrame", function(chatFrame)
             if not chatFrame or not chatFrame.editBox then return end
-            EnsureEditBoxHooked(chatFrame.editBox)
+            -- Hook installs and window-memory reads touch native state;
+            -- the IM stack itself is Yapper-local bookkeeping, safe to keep.
             editBox:_IMPushActive(chatFrame.editBox)
+            if YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction() then return end
+            EnsureEditBoxHooked(chatFrame.editBox)
             -- Restore the remembered channel state for this window.
             editBox:_IMApplyWindowMemory(chatFrame)
         end)
@@ -1195,11 +1222,17 @@ function EditBox:HookAllChatFrames()
         local editBox = self
         hooksecurefunc("FCF_MinimizeFrame", function(chatFrame)
             if not chatFrame or not chatFrame.editBox then return end
+            -- editBox:Hide() is internally restriction-gated on its
+            -- native-touch paths (proxy restore, attribute reset,
+            -- DeactivateChat), so it is safe to run under enforcement.
             if editBox.Overlay and editBox.Overlay:IsShown()
                 and editBox.OrigEditBox == chatFrame.editBox then
                 editBox:Hide()
             end
             editBox:_IMPopActive(chatFrame.editBox)
+            -- Memory restore and Activate/Deactivate below touch native
+            -- state; skip while restrictions are enforced.
+            if YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction() then return end
             -- Restore channel memory for the window we popped back to.
             local restoredEB = editBox._lastActiveIMEditBox
             if restoredEB and restoredEB.chatFrame then
@@ -1228,10 +1261,13 @@ function EditBox:HookAllChatFrames()
             -- it can't overwrite the memory we restore here.
             editBox._suppressTabSwitchMemory = true
             editBox:_IMPopActive(frame.editBox)
-            -- Apply the restored window's channel memory.
-            local restoredEB = editBox._lastActiveIMEditBox
-            if restoredEB and restoredEB.chatFrame then
-                editBox:_IMApplyWindowMemory(restoredEB.chatFrame)
+            -- Apply the restored window's channel memory; the read path
+            -- touches native state, so skip while restrictions are enforced.
+            if not (YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction()) then
+                local restoredEB = editBox._lastActiveIMEditBox
+                if restoredEB and restoredEB.chatFrame then
+                    editBox:_IMApplyWindowMemory(restoredEB.chatFrame)
+                end
             end
             C_Timer.After(0, function()
                 editBox._suppressTabSwitchMemory = false

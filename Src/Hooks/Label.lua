@@ -150,9 +150,6 @@ function EditBox:RefreshLabel()
     UpdateLabelBackgroundForText(self, label)
 
     local usableWidth = GetLabelUsableWidth(self)
-    if self.ChannelLabel.SetWidth then
-        self.ChannelLabel:SetWidth(usableWidth)
-    end
 
     if cfg.AutoFitLabel == true then
         local fitOk = FitLabelFontToWidth(self, label, usableWidth)
@@ -161,6 +158,11 @@ function EditBox:RefreshLabel()
         end
     else
         label = TruncateLabelToWidth(self.ChannelLabel, label, usableWidth)
+    end
+
+    -- Constrain only after fitting/truncation so those measure unconstrained.
+    if self.ChannelLabel.SetWidth then
+        self.ChannelLabel:SetWidth(usableWidth)
     end
 
     self.ChannelLabel:SetText(label)
@@ -239,18 +241,51 @@ function EditBox:RefreshLabel()
     end
 end
 
+-- Secret-regime probe for the native box. While a restriction is enforced --
+-- and AFTER it lifts, until Blizzard's next secure activation rewrites the
+-- state -- attributes and header/box rects can hold latched secret values.
+-- Two consequences for any write or UpdateHeader call from our side:
+--   1. Tainted writes produce permanently-tainted attribute values, and
+--      every secure reader (UpdateHeader's GetAttribute chain) inherits
+--      execution taint -> errors on the secret operands (#876).
+--   2. Our own UpdateHeader call would hit ChatFrameEditBox:679's secret
+--      arithmetic directly.
+-- Skipping is safe: Blizzard's next secure activate rewrites attributes and
+-- re-runs UpdateHeader itself. Probe is read-only; secrets may be stored and
+-- compared via issecretvalue from tainted code.
+function EditBox:_NativeBoxHasSecretState(blizzEditBox)
+    if not (blizzEditBox and blizzEditBox.GetAttribute) then return false end
+    for _, key in ipairs({ "chatType", "tellTarget", "channelTarget", "language" }) do
+        local ok, v = pcall(blizzEditBox.GetAttribute, blizzEditBox, key)
+        if ok and issecretvalue(v) then return true end
+    end
+    local header = blizzEditBox.header
+    if header and header.GetRight and header.GetLeft then
+        local okR, r = pcall(header.GetRight, header)
+        local okL, l = pcall(header.GetLeft, header)
+        if (okR and issecretvalue(r)) or (okL and issecretvalue(l)) then return true end
+    end
+    if blizzEditBox.GetRight and blizzEditBox.GetLeft then
+        local okR, r = pcall(blizzEditBox.GetRight, blizzEditBox)
+        local okL, l = pcall(blizzEditBox.GetLeft, blizzEditBox)
+        if (okR and issecretvalue(r)) or (okL and issecretvalue(l)) then return true end
+    end
+    return false
+end
+
 --- Push Yapper's current chatType, target, channel and language into Blizzard's
 --- native editbox. This keeps the Blizzard frame in sync (outline colour, etc.)
 --- whenever Yapper changes channel, not just during lockdown handoffs.
-function EditBox:SyncAttributesToBlizzard(allowLockdown)
+function EditBox:SyncAttributesToBlizzard(allowLockdown, skipHeaderUpdate)
     local yapperChatType = self.ChatType
     if not yapperChatType then return end
 
     -- Native attribute writes can taint Blizzard's header path during chat
-    -- or combat lockdown; the native editbox stays authoritative unless the
-    -- handoff explicitly requests a best-effort safe-state sync.
-    local inLockdown = YapperTable.Utils and YapperTable.Utils:IsChatOrCombatLockdown()
-    if inLockdown and not allowLockdown then
+    -- or combat lockdown, and can latch secret values while ANY addon
+    -- restriction type is enforced; the native editbox stays authoritative
+    -- unless the handoff explicitly requests a best-effort safe-state sync.
+    local restricted = YapperTable.Utils and YapperTable.Utils:IsRestricted()
+    if restricted and not allowLockdown then
         return
     end
 
@@ -258,6 +293,13 @@ function EditBox:SyncAttributesToBlizzard(allowLockdown)
         or DEFAULT_CHAT_FRAME.editBox
         or _G.ChatFrame1EditBox
     if not (blizzEditBox and blizzEditBox.SetAttribute) then return end
+
+    -- Hands off while the box still holds secret-latched state: writes and
+    -- UpdateHeader both poison or error (see NativeBoxHasSecretState).
+    if self:_NativeBoxHasSecretState(blizzEditBox) then
+        Utils:VerbosePrint("SyncAttributesToBlizzard: native box still holds secret state; skipping")
+        return
+    end
 
     -- Guard against our own SetAttribute hook calling RefreshLabel in a loop.
     self._syncingAttributes = true
@@ -311,7 +353,10 @@ function EditBox:SyncAttributesToBlizzard(allowLockdown)
     end
 
     -- UpdateHeader makes the attribute changes visible, as Blizzard does.
-    if blizzEditBox.UpdateHeader and not inLockdown then
+    -- Skipped while restricted (tainted header writes latch) and for the
+    -- pre-enforcement Activating-window sync (Blizzard re-runs it on the
+    -- next secure activate anyway).
+    if blizzEditBox.UpdateHeader and not restricted and not skipHeaderUpdate then
         pcall(function() blizzEditBox:UpdateHeader() end)
     end
 
@@ -333,11 +378,23 @@ end
 --- Dedicated whisper windows are unaffected: their stickyType is WHISPER and the
 --- tellTarget is restored from chatFrame.chatTarget on the next activate.
 function EditBox:ResetSyncedAttributes()
+    -- Writing native attributes while any addon restriction is enforced
+    -- latches them as secrets, so Blizzard's next UpdateHeader/Deactivate
+    -- chain errors. Handoffs already avoid this path; every other caller
+    -- must defer until restrictions lift.
+    if Utils:IsRestricted() then return end
+
     local blizzEditBox = self.OrigEditBox
     if not (blizzEditBox and blizzEditBox.SetAttribute and blizzEditBox.GetAttribute) then
         return
     end
     if blizzEditBox == self.OverlayEdit then return end
+
+    -- While the box still holds secret-latched state (restriction active or
+    -- just lifted), attribute writes re-poison secure readers and the
+    -- UpdateHeader refresh errors outright -- let Blizzard's next secure
+    -- activation rewrite everything instead (#876).
+    if self:_NativeBoxHasSecretState(blizzEditBox) then return end
 
     local sticky = blizzEditBox:GetAttribute("stickyType") or "SAY"
     if Utils:IsSecret(sticky) then return end
@@ -385,6 +442,11 @@ function EditBox:ResyncFromBlizzardAfterLockdown()
     if self.GetActiveEditor and self:GetActiveEditor() then
         return false
     end
+
+    -- Reads on the native box can latch secret values while any addon
+    -- restriction type is still enforced (e.g. the Map restriction outlives
+    -- the Chat lift inside a dungeon). State is pulled fresh on next open.
+    if Utils:IsRestricted() then return false end
 
     local blizzEditBox = self.OrigEditBox
         or DEFAULT_CHAT_FRAME.editBox

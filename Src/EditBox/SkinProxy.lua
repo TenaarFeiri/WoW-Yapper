@@ -42,6 +42,11 @@ end
 function EditBox:ApplyProxyMode(origEditBox)
     if not origEditBox then return end
 
+    -- Reads (IsShown/GetAlpha) and writes (Show/Hide/SetAlpha/SetText) on
+    -- the native box can latch secret values while any restriction is
+    -- enforced; proxy mode simply stays off until they lift.
+    if Utils:IsRestricted() then return end
+
     -- Save pre-state so we can restore exactly what we changed.
     local prev = {
         wasShown        = origEditBox:IsShown(),
@@ -113,6 +118,12 @@ function EditBox:RestoreProxyMode()
     self._proxyPrevState = nil
     self._proxyOrigEditBox = nil
     if not prev or not origEditBox then return end
+
+    -- Widget writes on the native box (EnableMouse/Show/Hide/SetAlpha) can
+    -- trigger its OnHide -> DeactivateChat -> UpdateHeader chain under
+    -- tainted execution while restrictions are enforced; leave Blizzard's
+    -- box as-is and let its own lifecycle settle it.
+    if Utils:IsRestricted() then return end
 
     if prev.mouseEnabled and origEditBox.EnableMouse then
         pcall(function() origEditBox:EnableMouse(true) end)

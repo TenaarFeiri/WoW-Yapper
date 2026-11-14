@@ -36,6 +36,7 @@ end
 _G.date = os.date
 _G.GetTime = function() return 100 end
 _G.hooksecurefunc = function() end
+_G.issecretvalue = function() return false end
 
 -- Controllable lockdown switches.
 local chatLockdown = false
@@ -110,6 +111,8 @@ YapperTable.Utils = {
     IsChatLockdown = function() return chatLockdown end,
     IsCombatLockdown = function() return false end,
     IsChatOrCombatLockdown = function() return chatLockdown end,
+    IsRestricted = function() return chatLockdown end,
+    IsChatOrAnyRestriction = function() return chatLockdown end,
     IsUnambiguousBnetTarget = function() return false end,
     IsSecret = function() return false end,
     SanitizeTarget = function(_, value) return value end,
@@ -249,6 +252,8 @@ YapperTable2.Config = { System = { DEBUG = false }, EditBox = {} }
 YapperTable2.Utils = {
     IsChatLockdown = function() return chatLockdown end,
     IsChatOrCombatLockdown = function() return chatLockdown end,
+    IsRestricted = function() return chatLockdown end,
+    IsChatOrAnyRestriction = function() return chatLockdown end,
     SanitizeTarget = function(_, value) return value end,
     DebugPrint = function() end,
     VerbosePrint = function() end,

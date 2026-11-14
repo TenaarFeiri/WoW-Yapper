@@ -208,6 +208,11 @@ end
 --- Present the overlay in place of a Blizzard editbox.
 --- @param origEditBox table  The Blizzard ChatFrameNEditBox we're replacing.
 function EditBox:Show(origEditBox)
+    -- Hands off while any addon restriction is enforced: taking over the
+    -- compose session now means tainted reads/writes on the native box
+    -- (GetText/SetText/ApplyProxyMode) that latch secret values (#876).
+    if Utils:IsChatOrAnyRestriction() then return end
+
     -- Never replace the queue's active delivery editor; manual queue
     -- continuations are consumed by the hardware-event open paths before
     -- Show() is reached.
@@ -309,6 +314,11 @@ function EditBox:Show(origEditBox)
 
     local cache     = self._attrCache[origEditBox] or {}
     local blizzType = cache.chatType
+    -- The cache stores observed SetAttribute values raw; a latched secret
+    -- chatType would error on the == comparisons below.
+    if type(blizzType) == "string" and Utils:IsSecret(blizzType) then
+        blizzType = nil
+    end
     local blizzTell = Utils:SanitizeTarget(cache.tellTarget)
     local blizzChan = Utils:SanitizeTarget(cache.channelTarget)
     local lastUsed = self.LastUsed
@@ -325,7 +335,14 @@ function EditBox:Show(origEditBox)
     if blizzLang and type(blizzLang) == "string" then
         blizzLang = YapperTable.Core:GetCharacterLanguage(blizzLang)
     end
+    -- The native text itself can be a latched secret after restricted
+    -- content; adopting it would make OUR overlay's text secret, after
+    -- which every keystroke's OnTextChanged/concat errors ("string
+    -- conversion on a secret string value"). Drop it like a secret target.
     local blizzText = origEditBox and origEditBox.GetText and origEditBox:GetText()
+    if type(blizzText) == "string" and Utils:IsSecret(blizzText) then
+        blizzText = nil
+    end
 
     -- One-shot BN guard expiry: if we open normally a couple times without
     -- consuming this flag, treat it as stale and clear it.
@@ -750,7 +767,11 @@ function EditBox:Show(origEditBox)
 
     -- Restore a draft if found; otherwise only clear the box when coming
     -- from a hidden state -- avoids wiping text when refocusing an
-    -- already-visible overlay.
+    -- already-visible overlay. A secret finalText (latched draft, poisoned
+    -- overlay remainder) is dropped rather than written into our box.
+    if Utils:IsSecret(finalText) then
+        finalText = ""
+    end
     if not wasShown then
         self.OverlayEdit:SetText(finalText)
     elseif draftText and existingText == "" then
@@ -838,13 +859,13 @@ function EditBox:Hide(isHandoff)
     -- that could trigger Blizzard's Deactivate/ClearChat/UpdateHeader chain:
     -- a tainted tellTarget left behind makes UpdateHeader do arithmetic on
     -- a (secret) value under tainted execution and error (issue #57).
-    -- Skip during handoff (we're restoring the Blizzard box). Gate only on
-    -- combat lockdown -- SetAttribute is protected then, but chat messaging
-    -- lockdown does NOT block it, and clearing the tainted target then is
-    -- exactly what we need.
+    -- Skip during handoff (we're restoring the Blizzard box). Gate on the
+    -- broad restriction check -- tainted SetAttribute writes under ANY
+    -- enforced restriction latch the attributes as secrets, which poisons
+    -- Blizzard's UpdateHeader/Deactivate chain permanently (#876).
     if not isHandoff
         and self.ResetSyncedAttributes
-        and not (YapperTable and YapperTable.Utils and YapperTable.Utils:IsCombatLockdown()) then
+        and not (YapperTable and YapperTable.Utils and YapperTable.Utils:IsRestricted()) then
         pcall(function() self:ResetSyncedAttributes() end)
     end
 
@@ -853,7 +874,7 @@ function EditBox:Hide(isHandoff)
     -- DeactivateChat can enter UpdateHeader from tainted code and do
     -- arithmetic on secret geometry -- leave native ownership to Blizzard.
     local canDeactivate = not isHandoff
-        and not (YapperTable and YapperTable.Utils and YapperTable.Utils:IsChatOrCombatLockdown())
+        and not (YapperTable and YapperTable.Utils and YapperTable.Utils:IsRestricted())
     if canDeactivate and prevOrig and prevOrig.GetAttribute then
         local ok, nativeTarget = pcall(function() return prevOrig:GetAttribute("tellTarget") end)
         if not ok or (nativeTarget and Utils:IsSecret(nativeTarget)) then
@@ -894,6 +915,11 @@ function EditBox:Hide(isHandoff)
 
     -- Auto-save draft on clean close (no text, or user pressed Escape).
     local text = self.OverlayEdit and self.OverlayEdit:GetText() or ""
+    -- A poisoned (secret) box text can't be operated on at all; treat it as
+    -- empty rather than erroring in the strip/match below.
+    if Utils:IsSecret(text) then
+        text = ""
+    end
     -- Strip display-only escapes (spellcheck recolouring) before anything
     -- downstream (draft check, Blizzard handoff) sees it.
     if YapperTable.Utils then
@@ -946,6 +972,9 @@ function EditBox:HandoffToBlizzard(silent, bypassOpen, isMultiline)
         return
     end
     local text = self.OverlayEdit and self.OverlayEdit:GetText() or ""
+    if Utils:IsSecret(text) then
+        text = ""
+    end
     -- The overlay may carry display-only escapes (spellcheck recolouring);
     -- strip before anything downstream (draft check, Blizzard handoff) sees it.
     if YapperTable.Utils then
@@ -953,10 +982,13 @@ function EditBox:HandoffToBlizzard(silent, bypassOpen, isMultiline)
     end
     local trimmed = text:match("^%s*(.-)%s*$") or ""
 
-    -- Best-effort safe-state sync before the overlay is handed back. This
-    -- skips secret targets and never calls UpdateHeader during lockdown.
+    -- Safe-state sync before the overlay is handed back. Unforced: it only
+    -- writes while no restriction is enforced (e.g. the Activating grace
+    -- window, where the Handlers event already ran the same sync); once
+    -- enforcement lands, tainted attribute writes would latch as secrets,
+    -- so the Blizzard box keeps whatever Blizzard wrote (#876).
     if self.SyncAttributesToBlizzard then
-        pcall(function() self:SyncAttributesToBlizzard(true) end)
+        pcall(function() self:SyncAttributesToBlizzard(nil, true) end)
     end
 
     -- Mark handoff BEFORE UpdateFocusOverride so overlayActive evaluates
@@ -1013,6 +1045,10 @@ function EditBox:HandoffToBlizzard(silent, bypassOpen, isMultiline)
         -- Backstop: Blizzard's editbox must never receive display escapes.
         if YapperTable.Utils then
             draft = YapperTable.Utils:StripDisplayEscapes(draft)
+        end
+        -- A secret draft would latch the native box's text wholesale.
+        if Utils:IsSecret(draft) then
+            draft = ""
         end
         self.OrigEditBox:SetText(draft)
         C_Timer.After(0, function()

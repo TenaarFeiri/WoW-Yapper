@@ -109,7 +109,7 @@ function EditBox:ForwardSlashCommand(text)
     -- forward fine while secrets exist. Handlers that do read restricted
     -- data (e.g. /invite's GetUnitName) fail inside the pcall'd SendText
     -- and fall back to the same handoff, so nothing errors out.
-    if utils and utils:IsChatLockdown() then
+    if utils and utils:IsChatOrAnyRestriction() then
         self:HandoffToBlizzard()
         return
     end
@@ -134,7 +134,11 @@ function EditBox:ForwardSlashCommand(text)
     local diffTell = true
     pcall(function() diffTell = (currentTell ~= self.Target) end)
 
-    local diffChannel = (eb:GetAttribute("channelTarget") ~= self.Target)
+    -- channelTarget can be latched secret from an earlier restriction;
+    -- compare inside pcall like tellTarget above.
+    local currentChannel = eb:GetAttribute("channelTarget")
+    local diffChannel = true
+    pcall(function() diffChannel = (currentChannel ~= self.Target) end)
 
     eb:SetAttribute("chatType", overrideCT)
     if overrideCT == "WHISPER" or overrideCT == "BN_WHISPER" then
@@ -180,7 +184,8 @@ function EditBox:ForwardSlashCommand(text)
     local sendOk = SafeSendText(eb)
 
     -- SendText may not close the box; clean up if it didn't.
-    if self.OrigEditBox:IsShown() then
+    if self.OrigEditBox
+        and utils:SafeWidgetBoolean(self.OrigEditBox, "IsShown") == true then
         self.OrigEditBox:SetText("")
         self.OrigEditBox:Deactivate()
     end

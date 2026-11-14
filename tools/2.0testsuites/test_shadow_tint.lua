@@ -34,6 +34,7 @@ end
 -- ===========================================================================
 
 _G.hooksecurefunc = function() end
+_G.issecretvalue = function() return false end
 _G.ChatTypeInfo = {
     SAY   = { r = 1.0, g = 1.0, b = 1.0 },
     PARTY = { r = 0.67, g = 0.67, b = 1.0 },
@@ -92,6 +93,7 @@ YapperTable.Utils = {
     IsSecret = function() return false end,
     IsChatLockdown = function() return false end,
     IsChatOrCombatLockdown = function() return false end,
+    IsRestricted = function() return false end,
     IsUnambiguousBnetTarget = function() return false end,
     SanitizeTarget = function(_, value) return value end,
     VerbosePrint = function() end,

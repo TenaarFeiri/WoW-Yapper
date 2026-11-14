@@ -21,6 +21,22 @@ end
 
 YapperTable.WHATS_NEW = {
     -- New entries can use the helpers above to keep the data compact.
+    ["2.4.12"] = release(
+        note("Hands off during restrictions",
+            "While an addon restriction is enforced -- M+, delves, encounters, rated PvP -- Yapper now "
+                .. "leaves Blizzard's editbox entirely alone: no reads, no writes, no focus juggling. "
+                .. "Your channel, whisper target and language are synced during the brief warning window "
+                .. "Blizzard fires just before enforcement starts, instead of being written after the fact, "
+                .. "and your chat keys go back to Blizzard's own bindings until it lifts. "
+                .. "This should finally stop the permanent \"secret value\" chat breakage that needed "
+                .. "/reload to fix."),
+        note("Bug fixes",
+            "- /r and whispering no longer break after restricted content -- whisper targets sent during "
+                .. "restrictions can't poison Blizzard's reply history any more.\n\n"
+                .. "- The channel label no longer draws over your typed text or shrinks a little every "
+                .. "time you reopen chat.\n\n"
+                .. "- Channel colour settings now apply correctly with the global profile enabled.")
+    ),
     ["2.4.10"] = release(
         note("Searchable settings",
             "The settings window now has a search box in the header. Type a word like "

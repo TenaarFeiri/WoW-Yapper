@@ -82,15 +82,32 @@ function Migrations:MigrateChannelColorMode(configTable, configType)
     local eb = configTable.EditBox
     local migrationKey = "CHANNEL_COLOR_MODE_" .. (configType or "UNKNOWN")
 
-    -- Skip if already migrated or a populated ChannelColorMode exists.
+    -- Skip if already migrated.
     if _completedMigrations[migrationKey] then return end
-    if type(eb.ChannelColorMode) == "table" and next(eb.ChannelColorMode) then
+
+    -- In Global Profile mode per-character mode entries are never written
+    -- legitimately (SetLocalPath writes global and clears local), so anything
+    -- stored in the local table is leftover that must not shadow the global
+    -- value; drop it outright.
+    if configType == "LOCAL"
+        and type(configTable.System) == "table"
+        and configTable.System.UseGlobalProfile == true then
+        eb.ChannelColorMode = nil
         _completedMigrations[migrationKey] = true
         return
     end
 
-    local oldOverrides = eb.ChannelColorOverrides
-    local oldColors = eb.ChannelTextColors
+    -- Skip if a populated ChannelColorMode exists. Reads go through rawget:
+    -- per-character tables may be empty inheritance proxies saved to disk,
+    -- and an inherited populated table is not local data to preserve.
+    local storedMode = rawget(eb, "ChannelColorMode")
+    if type(storedMode) == "table" and next(storedMode) then
+        _completedMigrations[migrationKey] = true
+        return
+    end
+
+    local oldOverrides = rawget(eb, "ChannelColorOverrides")
+    local oldColors = rawget(eb, "ChannelTextColors")
     local migrated = false
 
     -- Get hardcoded defaults for comparison
@@ -103,17 +120,22 @@ function Migrations:MigrateChannelColorMode(configTable, configType)
         "CHANNEL", "CLUB", "INSTANCE_CHAT", "RAID", "RAID_WARNING"
     }
 
-    eb.ChannelColorMode = {}
+    local newModes = {}
 
     for _, key in ipairs(channelKeys) do
         local mode = "blizzard" -- default to blizzard for new installations
 
         -- Old override=true meant "follow master".
-        if oldOverrides and oldOverrides[key] == true then
+        if type(oldOverrides) == "table" and oldOverrides[key] == true then
             mode = "master"
             migrated = true
-        -- A stored colour that differs from defaults stays custom.
-        elseif oldColors and type(oldColors[key]) == "table" and defColors and type(defColors[key]) == "table" then
+        -- A stored colour that differs from defaults stays custom. Only a
+        -- real colour table counts; empty proxy tables are treated as absent.
+        elseif type(oldColors) == "table" and type(oldColors[key]) == "table"
+            and type(oldColors[key].r) == "number"
+            and type(oldColors[key].g) == "number"
+            and type(oldColors[key].b) == "number"
+            and defColors and type(defColors[key]) == "table" then
             local userCol = oldColors[key]
             local defCol = defColors[key]
             local diff = math_abs((userCol.r or 0) - (defCol.r or 0)) +
@@ -125,10 +147,17 @@ function Migrations:MigrateChannelColorMode(configTable, configType)
             end
         end
 
-        eb.ChannelColorMode[key] = mode
+        newModes[key] = mode
     end
 
-    if oldOverrides then
+    -- Persist only with actual legacy evidence (an overrides table or at
+    -- least one resolved master/custom mode). With none, leave
+    -- ChannelColorMode untouched so metatable inheritance supplies values.
+    if type(oldOverrides) == "table" or migrated then
+        eb.ChannelColorMode = newModes
+    end
+
+    if type(oldOverrides) == "table" then
         eb.ChannelColorOverrides = nil
     end
 
