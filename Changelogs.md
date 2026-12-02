@@ -1,15 +1,22 @@
 # 2.4.12
 
+### Changes
+- TOC update.
+
 ### Bug Fixes
-- Reworked how Yapper treats Blizzard's editbox during addon restrictions (M+, delves, encounters, rated PvP): while any restriction type is enforced it is now completely hands-off -- no attribute reads or writes, no header updates, no focus juggling, no history writes. Previously only chat lockdown and combat lockdown were honoured, so the other restriction types let Yapper keep poking the native box from inside hooks, which is how whisper targets latched permanently secret and broke /r and chat headers until /reload.
-- Chat keybinds (Enter, /, R, re-whisper) are now handed back to Blizzard's own bindings for the duration of a restriction instead of Yapper invoking Blizzard's OpenChat itself -- calling it from addon code runs the whole open chain tainted, which is what was erroring on secret whisper targets. Keys behave like unmodded WoW until the restriction lifts, then Yapper takes them back.
-- Secret-latched text and geometry now degrade gracefully everywhere: Blizzard's box text, overlay drafts, label measurements and anchor-derived rects are all screened before Yapper does string or arithmetic ops on them (secrets persist per-value even after the restriction that created them lifts).
-- Yapper now listens for the restriction-change event Blizzard fires moments before enforcement starts and uses that window to sync your channel, whisper target and language onto the native box while writes are still clean -- it never has to write afterwards.
-- Replaced the remaining lockdown-time GetAttribute fallbacks with the write-observed cache, wrapped native IsShown reads in the secret-safe helper, and put attribute comparisons behind pcall where a latched secret could error.
-- Sending a whisper through Yapper during restricted content no longer writes a tainted target into Blizzard's shared last-told history, which is what poisoned /r for everyone else afterwards.
-- Restored a stale-state flag whose producer got deleted in May's cleanup pass, so zoning out of restricted content reliably runs the lockdown cleanup again.
-- Fixed the channel label drawing over your typed text and shrinking a little every time chat reopened.
-- Fixed channel colour settings getting stuck with the global profile enabled: stale per-character leftovers could silently shadow the global values.
+- Made handoff mode significantly more aggressive during restrictions.
+- Keybinds are handed back off to Blizzard when restrictions are in place, fixing responsiveness issues.
+- Whispering and /r should no longer break as easily after restricted content.
+- Secret attributes and vars should no longer cause error *messages* the way they used to, which will stop
+  the spam and protect basic function. However, if you are affected by the secret cascade bug (no word on
+  when it will be fixed), Yapper will look visually broken and will still require a /reload.
+- New cleanup routines before restrictions activate should fix issues with reading secrets inappropriately.
+- Zoning out of restricted content should no longer trap you in lockouts.
+- Fixed channel labeling drawing over typed text, and shrinking with every chat open.
+- Fixed channel colour settings (AGAIN) which were incorrectly applied with the global profile.
+  If you were affected by this issue, you will likely either have to reset Yapper or go into settings and
+  sort out colours yourself to benefit from the fix.
+- Fixed the minimap button visibility setting doing nothing.
 
 # 2.4.11
 

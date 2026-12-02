@@ -136,6 +136,7 @@ local YapperTable = {
     Utils = {
         IsChatLockdown = function() return false end,
         IsRestricted = function() return false end,
+        IsChatOrCombatLockdown = function() return false end,
         NormaliseCharName = function(_, name) return name end,
         -- Mirrors Utils:SafeWidgetBoolean: nil for absent/unreadable reads.
         SafeWidgetBoolean = function(_, widget, method)

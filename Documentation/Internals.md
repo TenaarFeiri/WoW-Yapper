@@ -486,8 +486,8 @@ Lazy-created; used by spellcheck/autocomplete edit flows and public API.
 
 ## EditBox
 - Methods:
-  - `EditBox:ResolveWhisperTarget(chatType, source, fallback) → any target, boolean isSecure`: Resolve a whisper send target for reply-keybind compositions. Typed slash selections (`/w`, `/r`, `/r2`, channel commands) keep their resolved compose target. For character whispers the remembered Blizzard last-tell/told value is accepted only when there is no usable selected target or it matches exactly — differently qualified realm names (e.g. `Alice-RealmA` vs `Alice-RealmB`) are never collapsed. For BN_WHISPER the remembered `|K` token/secret is recovered via `BNet_GetBNetIDAccount` into a numeric account ID (unchanged). `isSecure` means Blizzard-sourced, not guaranteed untainted execution. Returns `(fallback, false)` when Blizzard has no matching remembered value or it differs from the selected target. ([`../Src/EditBox.lua#L524`](../Src/EditBox.lua#L524))
-  - `EditBox:ResolveWhisperFrameTarget(chatFrame) → string|nil chatType, any target`: Resolve a temporary whisper tab's routing into a Yapper-usable pair. Plain chatTargets pass through SanitizeTarget; BN_WHISPER tabs carrying a `|K`-protected token or secret chatTarget are recovered via `BNet_GetBNetIDAccount` as a numeric account ID, which `Router:Send` consumes directly. ([`../Src/EditBox.lua#L589`](../Src/EditBox.lua#L589))
+  - `EditBox:ResolveWhisperTarget(chatType, source, fallback) → any target, boolean isSecure`: Resolve a whisper send target for reply-keybind compositions. Typed slash selections (`/w`, `/r`, `/r2`, channel commands) keep their resolved compose target. For character whispers the remembered Blizzard last-tell/told value is accepted only when there is no usable selected target or it matches exactly — differently qualified realm names (e.g. `Alice-RealmA` vs `Alice-RealmB`) are never collapsed. For BN_WHISPER the remembered `|K` token/secret is recovered via `BNet_GetBNetIDAccount` into a numeric account ID (unchanged). `isSecure` means Blizzard-sourced, not guaranteed untainted execution. Returns `(fallback, false)` when Blizzard has no matching remembered value or it differs from the selected target. ([`../Src/EditBox.lua#L523`](../Src/EditBox.lua#L523))
+  - `EditBox:ResolveWhisperFrameTarget(chatFrame) → string|nil chatType, any target`: Resolve a temporary whisper tab's routing into a Yapper-usable pair. Plain chatTargets pass through SanitizeTarget; BN_WHISPER tabs carrying a `|K`-protected token or secret chatTarget are recovered via `BNet_GetBNetIDAccount` as a numeric account ID, which `Router:Send` consumes directly. ([`../Src/EditBox.lua#L588`](../Src/EditBox.lua#L588))
   - `EditBox:GetActiveEditor() → table|nil`: Return Yapper's currently visible chat editor, preferring multiline while it is open and falling back to the single-line overlay. `IsShown` reads go through `Utils:SafeWidgetBoolean` so a secret result under enforced addon restrictions fails closed (treated as hidden) instead of erroring on the boolean test. ([`../Src/EditBox.lua#L102`](../Src/EditBox.lua#L102))
   - `EditBox:IsChatTypeAvailable(chatType) → boolean`: Check if a chat type is currently available (e.g., in a guild, in a raid). ([`../Src/EditBox.lua#L840`](../Src/EditBox.lua#L840))
   - `EditBox:GetResolvedChatType(ct) → string`: Smartly switch from Party/Raid to Instance if the Home group is missing. ([`../Src/EditBox.lua#L818`](../Src/EditBox.lua#L818))
@@ -532,9 +532,9 @@ Overlay root; hooked on `PLAYER_ENTERING_WORLD` via `HookAllChatFrames`.
   - Internal helper exports: `SetFrameFillColour` [`../Src/EditBox.lua#L613`](../Src/EditBox.lua#L613)
 - Methods:
   - `ClearLockdownState` ([`../Src/EditBox.lua#L80`](../Src/EditBox.lua#L80))
-  - `AddReplyTarget` ([`../Src/EditBox.lua#L155`](../Src/EditBox.lua#L155))
-  - `NextReplyTarget` ([`../Src/EditBox.lua#L180`](../Src/EditBox.lua#L180))
-  - `OpenBlizzardChat` ([`../Src/EditBox.lua#L620`](../Src/EditBox.lua#L620))
+  - `AddReplyTarget` ([`../Src/EditBox.lua#L154`](../Src/EditBox.lua#L154))
+  - `NextReplyTarget` ([`../Src/EditBox.lua#L179`](../Src/EditBox.lua#L179))
+  - `OpenBlizzardChat` ([`../Src/EditBox.lua#L619`](../Src/EditBox.lua#L619))
   - `SetOnSend` ([`../Src/EditBox.lua#L862`](../Src/EditBox.lua#L862))
   - `EditBox:SyncLanguageFromNative(blizzEditBox) → boolean`: Reconcile languageID changes made directly by Blizzard or another addon with Yapper's active and persisted language state. ([`../Src/EditBox.lua#L870`](../Src/EditBox.lua#L870))
   - `SetPreShowCheck` ([`../Src/EditBox.lua#L924`](../Src/EditBox.lua#L924))
@@ -585,7 +585,7 @@ Bound by `SetupOverlayScripts` when overlay is created.
 - Description: Input handlers for Enter/Tab/history/channel switching.
 - Methods:
   - `SetupOverlayScripts` ([`../Src/EditBox/Handlers.lua#L44`](../Src/EditBox/Handlers.lua#L44)).
-  - `ResetLockdownIdleTimer` ([`../Src/EditBox/Handlers.lua#L1228`](../Src/EditBox/Handlers.lua#L1228)).
+  - `ResetLockdownIdleTimer` ([`../Src/EditBox/Handlers.lua#L1233`](../Src/EditBox/Handlers.lua#L1233)).
 - Callbacks fired:
   - `EDITBOX_CHANNEL_CHANGED` (via downstream hooks).
 
@@ -603,9 +603,9 @@ Show/hide lifecycle and overlay management.
 - Description: Show(), Hide(), HandoffToBlizzard(), ApplyConfigToLiveOverlay().
 - File: [`../Src/Hooks/ShowHide.lua`](../Src/Hooks/ShowHide.lua)
 - Methods:
-  - `EditBox:RecordFallbackSend(editBox) → nil`: Record a message sent through Blizzard's native editbox during lockdown, bypass, or handoff fallback into persistent history. ([`../Src/Hooks/ShowHide.lua#L1133`](../Src/Hooks/ShowHide.lua#L1133))
-  - `EditBox:RetargetOpenWhisper(target, blizzBox, chatType) → boolean`: Retarget the already-open overlay onto an external transient whisper; supports character names and numeric Battle.net account IDs. ([`../Src/Hooks/ShowHide.lua#L1084`](../Src/Hooks/ShowHide.lua#L1084))
-  - `EditBox:IsNativeChatEditBox(eb) → boolean`: True only for Blizzard's native ChatFrameN editboxes (never our overlay). ([`../Src/Hooks/ShowHide.lua#L1071`](../Src/Hooks/ShowHide.lua#L1071))
+  - `EditBox:RecordFallbackSend(editBox) → nil`: Record a message sent through Blizzard's native editbox during lockdown, bypass, or handoff fallback into persistent history. ([`../Src/Hooks/ShowHide.lua#L1135`](../Src/Hooks/ShowHide.lua#L1135))
+  - `EditBox:RetargetOpenWhisper(target, blizzBox, chatType) → boolean`: Retarget the already-open overlay onto an external transient whisper; supports character names and numeric Battle.net account IDs. ([`../Src/Hooks/ShowHide.lua#L1086`](../Src/Hooks/ShowHide.lua#L1086))
+  - `EditBox:IsNativeChatEditBox(eb) → boolean`: True only for Blizzard's native ChatFrameN editboxes (never our overlay). ([`../Src/Hooks/ShowHide.lua#L1073`](../Src/Hooks/ShowHide.lua#L1073))
   - `EditBox:Show(origEditBox)` - Present overlay in place of Blizzard editbox.
   - `EditBox:Hide(isHandoff)` - Close overlay, save state.
   - `EditBox:HandoffToBlizzard(silent?, bypassOpen?, isMultiline?)` - Lockdown handoff.
@@ -1225,11 +1225,11 @@ Self-bootstrapping (own `ADDON_LOADED` / `PLAYER_LOGIN` frame); not initialised 
 
 - Methods:
   - `EditBox:_SyncActiveChatWindow() → nil`: Align Blizzard's `ACTIVE_CHAT_EDIT_BOX` global with the visible Yapper editor (overlay or multiline), claiming and releasing by writing the global directly. The function is leaf-only by design: it runs inside foreign stacks (OnShow/OnHide dispatches, `hooksecurefunc` post-hooks, keybind clicks), and any Blizzard bookkeeping invoked from there -- `DeactivateChat` above all -- cascades back through `Show`/`Hide`/`ActivateChat` handlers and third-party hooks into this sync; unbounded nesting is a C stack overflow. A displaced foreign holder's `DeactivateChat` is deferred to a coalesced next-frame pass (skipped if the box was legitimately re-activated in the meantime), and a pending re-check re-evaluates on that same pass. `GetActiveWindow`/`FocusActiveWindow` are never wrapped -- an addon function in those slots taints secure call chains (e.g. `InsertLink` -> `GetActiveWindow` inside a map-pin click, which since 12.1 is followed by the protected `CopyToClipboard` and fails with ADDON_ACTION_FORBIDDEN). ([`../Src/EditBoxCompat.lua#L233`](../Src/EditBoxCompat.lua#L233))
-  - `EditBox:SetChatCompatibilityEnabled(enabled) → nil`: Gate `_SyncActiveChatWindow` during lockdown handoff and recovery so a visible-but-handing-off editor can never claim `ACTIVE_CHAT_EDIT_BOX`. ([`../Src/EditBoxCompat.lua#L343`](../Src/EditBoxCompat.lua#L343))
-  - `EditBox:RegisterFocusHandler(editBox, onGained, onLost) → nil`: Register an editbox for focus-edge callbacks delivered by `_NotifyFocus` signals from post-hooks on the calls that move focus (`SetFocus`/`ClearFocus` installed here; `ActivateChat`/`DeactivateChat`/container signals wired in the hook modules) -- never from `OnEditFocusGained`/`OnEditFocusLost` scripts and never from a `HasFocus` poll ticker. Frame scripts run inside whatever stack drove the focus change -- e.g. `InsertLink` -> `SetFocus` inside a map-pin CHATLINK click -- and addon Lua there taints the remainder of the stack (12.1's protected `CopyToClipboard` then fails `ADDON_ACTION_FORBIDDEN` on the click that moves focus); the old 0.05s poll both errored on secret `HasFocus` returns under restrictions and let subscriber callbacks cascade back through our own hooks. `hooksecurefunc` post-hooks are trampoline-isolated and stay safe; script handlers are not. ([`../Src/EditBoxCompat.lua#L411`](../Src/EditBoxCompat.lua#L411))
-  - `EditBox:_NotifyFocus(editBox, focused) → nil`: Deliver a focus edge for a registered box, deduplicated against its cached state; each subscriber is `pcall`'d so a callback that touches secret state cannot starve the rest. ([`../Src/EditBoxCompat.lua#L439`](../Src/EditBoxCompat.lua#L439))
-  - `EditBox:_NotifyFocusStolen(exceptBox) → nil`: Notify every registered box except `exceptBox` that focus was lost -- keyboard focus is exclusive, so a signal that grants focus elsewhere is a lost edge for every other watched box. ([`../Src/EditBoxCompat.lua#L452`](../Src/EditBoxCompat.lua#L452))
-  - `EditBox:IsEditorFocused(box) → boolean`: Last known focus state -- a fresh secret-safe `HasFocus` read when the engine will answer (cached on success), the signal-tracked cache when it will not. ([`../Src/EditBoxCompat.lua#L465`](../Src/EditBoxCompat.lua#L465))
+  - `EditBox:SetChatCompatibilityEnabled(enabled) → nil`: Gate `_SyncActiveChatWindow` during lockdown handoff and recovery so a visible-but-handing-off editor can never claim `ACTIVE_CHAT_EDIT_BOX`. ([`../Src/EditBoxCompat.lua#L346`](../Src/EditBoxCompat.lua#L346))
+  - `EditBox:RegisterFocusHandler(editBox, onGained, onLost) → nil`: Register an editbox for focus-edge callbacks delivered by `_NotifyFocus` signals from post-hooks on the calls that move focus (`SetFocus`/`ClearFocus` installed here; `ActivateChat`/`DeactivateChat`/container signals wired in the hook modules) -- never from `OnEditFocusGained`/`OnEditFocusLost` scripts and never from a `HasFocus` poll ticker. Frame scripts run inside whatever stack drove the focus change -- e.g. `InsertLink` -> `SetFocus` inside a map-pin CHATLINK click -- and addon Lua there taints the remainder of the stack (12.1's protected `CopyToClipboard` then fails `ADDON_ACTION_FORBIDDEN` on the click that moves focus); the old 0.05s poll both errored on secret `HasFocus` returns under restrictions and let subscriber callbacks cascade back through our own hooks. `hooksecurefunc` post-hooks are trampoline-isolated and stay safe; script handlers are not. ([`../Src/EditBoxCompat.lua#L414`](../Src/EditBoxCompat.lua#L414))
+  - `EditBox:_NotifyFocus(editBox, focused) → nil`: Deliver a focus edge for a registered box, deduplicated against its cached state; each subscriber is `pcall`'d so a callback that touches secret state cannot starve the rest. ([`../Src/EditBoxCompat.lua#L442`](../Src/EditBoxCompat.lua#L442))
+  - `EditBox:_NotifyFocusStolen(exceptBox) → nil`: Notify every registered box except `exceptBox` that focus was lost -- keyboard focus is exclusive, so a signal that grants focus elsewhere is a lost edge for every other watched box. ([`../Src/EditBoxCompat.lua#L455`](../Src/EditBoxCompat.lua#L455))
+  - `EditBox:IsEditorFocused(box) → boolean`: Last known focus state -- a fresh secret-safe `HasFocus` read when the engine will answer (cached on success), the signal-tracked cache when it will not. ([`../Src/EditBoxCompat.lua#L468`](../Src/EditBoxCompat.lua#L468))
 
 ## WhisperMessengerBridge
 
@@ -1241,9 +1241,9 @@ Self-bootstrapping (own `ADDON_LOADED` / `PLAYER_LOGIN` frame); not initialised 
 ## EditBox.Keybinds
 
 - Methods:
-  - [NEW] `Keybinds:RestoreOverridesAfterRestrictions() → nil`: Re-apply the overrides once nothing is restricted any more. Goes through ([`../Src/EditBox/Keybinds.lua#L515`](../Src/EditBox/Keybinds.lua#L515))
-  - [NEW] `Keybinds:SuppressOverridesForRestrictions() → nil`: Drop all override bindings so the NATIVE chat bindings run again. ([`../Src/EditBox/Keybinds.lua#L495`](../Src/EditBox/Keybinds.lua#L495))
-  - `Keybinds:SyncContextYields() → nil`: Re-apply override bindings so keys claimed by an active binding context (e.g. housing editor modes) stay yielded; unlike `RefreshOverrides` it intentionally runs during combat/chat lockdown since override set/clear is not a protected operation. Called by binding-context and housing-selection change triggers. ([`../Src/EditBox/Keybinds.lua#L554`](../Src/EditBox/Keybinds.lua#L554))
+  - `Keybinds:RestoreOverridesAfterRestrictions() → nil`: Re-apply Yapper's override bindings after every addon restriction has lifted. Restoration goes through `ApplyButtonOverrides` rather than raw `SetOverrideBindingClick` writes so keys yielded to active binding contexts (for example housing editor modes) stay yielded. No-op unless suppression actually happened. ([`../Src/EditBox/Keybinds.lua#L518`](../Src/EditBox/Keybinds.lua#L518))
+  - `Keybinds:SuppressOverridesForRestrictions() → nil`: Drop all override bindings while restrictions are armed or enforced so Blizzard's native chat bindings receive Enter, slash, reply, and re-whisper keys in secure context. This prevents Yapper's tainted PostClick path from walking secret chat state through `OpenChat`/`ReplyTell`; override set/clear itself is not protected, so it remains safe during the restriction event's Activating window and under lockdown. ([`../Src/EditBox/Keybinds.lua#L498`](../Src/EditBox/Keybinds.lua#L498))
+  - `Keybinds:SyncContextYields() → nil`: Re-apply override bindings so keys claimed by an active binding context (e.g. housing editor modes) stay yielded; unlike `RefreshOverrides` it intentionally runs during combat/chat lockdown since override set/clear is not a protected operation. Called by binding-context and housing-selection change triggers. ([`../Src/EditBox/Keybinds.lua#L557`](../Src/EditBox/Keybinds.lua#L557))
 
 ## Strings
 

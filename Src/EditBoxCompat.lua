@@ -264,7 +264,10 @@ function EditBox:_SyncActiveChatWindow()
             or self._restrictionArmed
             or (self._UserBypassingYapper and self._UserBypassingYapper())
             or (self._BypassEditBox and self._BypassEditBox())
-            or (YapperTable.Utils and YapperTable.Utils:IsRestricted()) then
+            -- Chat lockdown or combat release ownership; non-Chat addon
+            -- restrictions (dungeons/encounters) leave messaging usable and
+            -- must not disown the window.
+            or (YapperTable.Utils and YapperTable.Utils:IsChatOrCombatLockdown()) then
             desired = nil
         end
 
@@ -315,10 +318,10 @@ function EditBox:_SyncActiveChatWindow()
             self._syncDisplace = nil
             -- Skip when the displaced box was legitimately re-activated in
             -- the meantime: it is then the active window on its own merit.
-            -- Skip too while restricted: the Deactivate chain touches
-            -- native state that can latch secrets.
+            -- Skip too while chat/combat-locked: the Deactivate chain
+            -- touches native state that can latch secrets.
             if displace
-                and not (YapperTable.Utils and YapperTable.Utils:IsRestricted())
+                and not (YapperTable.Utils and YapperTable.Utils:IsChatOrCombatLockdown())
                 and ChatFrameUtil.GetActiveWindow() ~= displace then
                 local dok, derr = pcall(ChatFrameUtil.DeactivateChat, displace)
                 if not dok and YapperTable.Utils then

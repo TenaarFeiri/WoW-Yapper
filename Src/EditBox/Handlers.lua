@@ -879,38 +879,43 @@ function EditBox:SetupOverlayScripts()
             local rstates = Enum.AddOnRestrictionState
             if rstates and (restrictionState == rstates.Activating
                 or restrictionState == rstates.Active) then
-                isLockdownStartEvent = true
-                restrictionArmed = true
-                self._restrictionArmed = true
-                -- Only the Chat restriction forces the handoff: other types
-                -- leave messaging usable, so they get the wrapper/focus
-                -- cleanup below plus the IsChatLockdown poll. Chat's
-                -- Activating is a reliable heads-up that
-                -- InChatMessagingLockdown is about to flip.
-                restrictionEnforcing = (rtypes ~= nil
-                    and restrictionType == rtypes.Chat)
-                -- Decontaminate Blizzard's chat globals BEFORE enforcement.
-                -- Values written from tainted execution are flagged
-                -- permanently, and every secure reader of them
-                -- (OpenChat:434, ActivateChat:522/550,
-                -- SetLastActiveWindow:575) inherits the taint -- which is
-                -- how Blizzard's own chains ended up erroring on secret
-                -- state under our attribution. The poison cannot heal
-                -- itself: every Blizzard writer reads the poisoned slot
-                -- first. nil is the only untaintable write addon code can
-                -- make, and the native box keeps working with them empty
-                -- (fresh-login state); Blizzard's secure activation
-                -- repopulates them while restricted. (#876)
-                _G.CHAT_FOCUS_OVERRIDE = nil
-                _G.ACTIVE_CHAT_EDIT_BOX = nil
-                _G.LAST_ACTIVE_CHAT_EDIT_BOX = nil
-                -- The same rule sinks the old "sync our attributes in the
-                -- grace window" idea: tainted-execution SetAttribute writes
-                -- produce tainted attribute values, so UpdateHeader's
-                -- GetAttribute reads would re-taint every secure activation
-                -- for the whole restricted period. The grace window grants
-                -- legality, not cleanliness -- the only clean attribute
-                -- state is what Blizzard wrote itself, so we touch nothing.
+                -- Only the Chat restriction locks messaging. Other types
+                -- (encounter/dungeon restrictions) leave /s /e whisper
+                -- fully usable -- arming the FSM, sweeping the globals or
+                -- suppressing keybinds there dead-keys Yapper through whole
+                -- instances for no benefit. Chat's Activating is a reliable
+                -- heads-up that InChatMessagingLockdown is about to flip.
+                -- Unidentifiable types (rtypes missing) arm for safety.
+                restrictionEnforcing = (rtypes == nil
+                    or restrictionType == rtypes.Chat)
+                if restrictionEnforcing then
+                    isLockdownStartEvent = true
+                    restrictionArmed = true
+                    self._restrictionArmed = true
+                    -- Decontaminate Blizzard's chat globals BEFORE
+                    -- enforcement. Values written from tainted execution are
+                    -- flagged permanently, and every secure reader of them
+                    -- (OpenChat:434, ActivateChat:522/550,
+                    -- SetLastActiveWindow:575) inherits the taint -- which is
+                    -- how Blizzard's own chains ended up erroring on secret
+                    -- state under our attribution. The poison cannot heal
+                    -- itself: every Blizzard writer reads the poisoned slot
+                    -- first. nil is the only untaintable write addon code
+                    -- can make, and the native box keeps working with them
+                    -- empty (fresh-login state); Blizzard's secure
+                    -- activation repopulates them while restricted. (#876)
+                    _G.CHAT_FOCUS_OVERRIDE = nil
+                    _G.ACTIVE_CHAT_EDIT_BOX = nil
+                    _G.LAST_ACTIVE_CHAT_EDIT_BOX = nil
+                    -- The same rule sinks the old "sync our attributes in
+                    -- the grace window" idea: tainted-execution SetAttribute
+                    -- writes produce tainted attribute values, so
+                    -- UpdateHeader's GetAttribute reads would re-taint
+                    -- every secure activation for the whole restricted
+                    -- period. The grace window grants legality, not
+                    -- cleanliness -- the only clean attribute state is
+                    -- what Blizzard wrote itself, so we touch nothing.
+                end
             elseif rstates and restrictionState == rstates.Inactive then
                 isLockdownEndEvent = true
                 -- Restriction types lift independently: stay armed while any

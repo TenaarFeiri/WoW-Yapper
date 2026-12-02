@@ -22,20 +22,22 @@ end
 YapperTable.WHATS_NEW = {
     -- New entries can use the helpers above to keep the data compact.
     ["2.4.12"] = release(
-        note("Hands off during restrictions",
-            "While an addon restriction is enforced -- M+, delves, encounters, rated PvP -- Yapper now "
-                .. "leaves Blizzard's editbox entirely alone: no reads, no writes, no focus juggling. "
-                .. "Your channel, whisper target and language are synced during the brief warning window "
-                .. "Blizzard fires just before enforcement starts, instead of being written after the fact, "
-                .. "and your chat keys go back to Blizzard's own bindings until it lifts. "
-                .. "This should finally stop the permanent \"secret value\" chat breakage that needed "
-                .. "/reload to fix."),
-        note("Bug fixes",
-            "- /r and whispering no longer break after restricted content -- whisper targets sent during "
-                .. "restrictions can't poison Blizzard's reply history any more.\n\n"
-                .. "- The channel label no longer draws over your typed text or shrinks a little every "
-                .. "time you reopen chat.\n\n"
-                .. "- Channel colour settings now apply correctly with the global profile enabled.")
+        note("Changes",
+            "- TOC update."),
+        note("Bug Fixes",
+            "- Made handoff mode significantly more aggressive during restrictions.\n"
+                .. "- Keybinds are handed back off to Blizzard when restrictions are in place, fixing responsiveness issues.\n"
+                .. "- Whispering and /r should no longer break as easily after restricted content.\n"
+                .. "- Secret attributes and vars should no longer cause error *messages* the way they used to, which will stop "
+                .. "the spam and protect basic function. However, if you are affected by the secret cascade bug (no word on "
+                .. "when it will be fixed), Yapper will look visually broken and will still require a /reload.\n"
+                .. "- New cleanup routines before restrictions activate should fix issues with reading secrets inappropriately.\n"
+                .. "- Zoning out of restricted content should no longer trap you in lockouts.\n"
+                .. "- Fixed channel labeling drawing over typed text, and shrinking with every chat open.\n"
+                .. "- Fixed channel colour settings (AGAIN) which were incorrectly applied with the global profile. "
+                .. "If you were affected by this issue, you will likely either have to reset Yapper or go into settings and "
+                .. "sort out colours yourself to benefit from the fix.\n"
+                .. "- Fixed the minimap button visibility setting doing nothing.")
     ),
     ["2.4.10"] = release(
         note("Searchable settings",

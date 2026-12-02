@@ -125,8 +125,7 @@ function EditBox:UpdateFocusOverride()
         local inLockdown = YapperTable.Utils and YapperTable.Utils:IsChatLockdown()
         local inCombat = InCombatLockdown()
         local restricted = self._restrictionArmed
-            or (YapperTable.Utils and YapperTable.Utils.IsChatOrAnyRestriction
-                and YapperTable.Utils:IsChatOrAnyRestriction())
+            or (YapperTable.Utils and YapperTable.Utils:IsChatLockdown())
         local activeEditor = self:GetActiveEditor()
         local editorActive = activeEditor and not self._lockdown.handedOff
 
@@ -654,9 +653,10 @@ function EditBox:OpenBlizzardChat()
         -- body focuses THAT instead of eb -- clear it first so the bypass
         -- can actually take keyboard focus.
         ChatFrameUtil.ClearChatFocusOverride()
-        -- In lockdown Blizzard's editbox is authoritative; do not read or
-        -- write secret-sensitive attributes from this tainted callback.
-        if Utils:IsRestricted() then
+        -- In chat/combat lockdown Blizzard's editbox is authoritative; do
+        -- not read or write secret-sensitive attributes from this tainted
+        -- callback. Non-Chat restriction types keep the normal bypass path.
+        if Utils:IsChatOrCombatLockdown() then
             -- Do NOT invoke ChatFrameUtil.OpenChat (or SetFocus) from this
             -- tainted callback under enforcement: the call walks secret chat
             -- state and errors inside UpdateHeader (#876), and pcall only

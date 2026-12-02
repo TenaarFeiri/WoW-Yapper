@@ -208,10 +208,12 @@ end
 --- Present the overlay in place of a Blizzard editbox.
 --- @param origEditBox table  The Blizzard ChatFrameNEditBox we're replacing.
 function EditBox:Show(origEditBox)
-    -- Hands off while any addon restriction is enforced: taking over the
-    -- compose session now means tainted reads/writes on the native box
-    -- (GetText/SetText/ApplyProxyMode) that latch secret values (#876).
-    if Utils:IsChatOrAnyRestriction() then return end
+    -- Hands off while chat is locked or a Chat restriction is armed:
+    -- taking over the compose session then means tainted reads/writes on
+    -- the native box (GetText/SetText/ApplyProxyMode) that latch secret
+    -- values (#876). Non-Chat restriction types leave messaging usable and
+    -- must not dead-key the overlay through whole dungeons/encounters.
+    if Utils:IsChatLockdown() or self._restrictionArmed then return end
 
     -- Never replace the queue's active delivery editor; manual queue
     -- continuations are consumed by the hardware-event open paths before

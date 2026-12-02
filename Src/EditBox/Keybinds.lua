@@ -86,11 +86,14 @@ local function HandleKeybindClick(bindingName, prefillText, syncAttributes)
     local isRewhisper = (bindingName == "REPLYTELL2")
     local isReply = (bindingName == "REPLY" or isRewhisper)
 
-    -- Chat lockdown OR any enforced restriction type: delegate the open to
-    -- Blizzard's own OpenChat flow. Reads (GetName/chatFrame fields) and
-    -- writes on the native box from this tainted click path can latch
-    -- secret values while enforcement is active (#876).
-    local inLockdown = Utils:IsChatOrAnyRestriction()
+    -- Chat lockdown (real or a Chat restriction's armed window): delegate
+    -- the open to Blizzard's own OpenChat flow. Reads (GetName/chatFrame
+    -- fields) and writes on the native box from this tainted click path can
+    -- latch secret values while chat enforcement is active (#876). Non-Chat
+    -- restriction types leave messaging usable, so they are deliberately
+    -- not included: dead-keying reply through whole dungeons/encounters
+    -- costs more than the residual taint risk.
+    local inLockdown = Utils:IsChatLockdown()
     if isReply and inLockdown then
         -- Do not call Blizzard's ReplyTell from this tainted click path. Its
         -- remembered-target comparison is not safe when the target is secret.
