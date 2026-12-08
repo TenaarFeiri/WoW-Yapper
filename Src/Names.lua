@@ -34,10 +34,13 @@ local type          = type
 -- city traffic. Oldest entries evict first.
 local CAPACITY = 512
 
-Names._set            = {}     -- canonical lowercase key -> true
-Names._order          = {}     -- FIFO eviction order
-Names._pendingSweep   = false  -- a sweep was requested while unsafe
-Names._retryScheduled = false  -- a deferred-sweep retry is queued
+Names._set                 = {}     -- canonical lowercase key -> true
+Names._order               = {}     -- FIFO eviction order
+Names._pendingSweep        = false  -- a sweep was requested while unsafe
+Names._retryScheduled      = false  -- a deferred-sweep retry is queued
+Names._dirtySources        = {}     -- debounced source-specific sweeps
+Names._dirtySweepScheduled = false  -- a dirty-source sweep timer is queued
+Names._spellcheckAvailable = nil    -- last observed Spellcheck.Enabled state
 
 -- ---------------------------------------------------------------------------
 -- Gates
@@ -60,6 +63,16 @@ local function CanHarvest()
     return true
 end
 Names._CanHarvest = CanHarvest
+
+--- The registry exists only to feed spellcheck and autocomplete. When
+--- spellcheck is disabled neither consumer can use it, so harvesting is a
+--- hard no-op rather than a deferred sweep: unlike combat/restrictions,
+--- there is no temporary unsafe state to catch up from.
+local function IsSpellcheckAvailable()
+    local sc = YapperTable.Spellcheck
+    return sc and type(sc.IsEnabled) == "function" and sc:IsEnabled() == true
+end
+Names._IsSpellcheckAvailable = IsSpellcheckAvailable
 
 -- ---------------------------------------------------------------------------
 -- Storage
@@ -114,6 +127,7 @@ function Names:Add(raw)
     -- Gates run BEFORE any value operation: a secret string throws even
     -- on `== ""` comparisons in tainted execution, so the value is not
     -- touched until it has passed the safe predicates.
+    if not IsSpellcheckAvailable() then return end
     if not CanHarvest() then
         -- Dropped this value, but queue a catch-up sweep so deferred
         -- harvesting resumes at the first fully-unrestricted moment.
@@ -178,21 +192,29 @@ function Names:Clear()
     self._order = {}
 end
 
+--- Live follow Spellcheck.Enabled. Disabling drops the session buffer and
+--- cancels catch-up work; timers already in flight remain accounted for by
+--- their scheduled flags but no-op through the feature gate. Enabling
+--- requests a normal guarded full sweep.
+function Names:OnSpellcheckConfigChanged()
+    local enabled = IsSpellcheckAvailable()
+    if enabled == self._spellcheckAvailable then return end
+    self._spellcheckAvailable = enabled
+
+    if enabled then
+        self:SweepRoster()
+    else
+        self:Clear()
+        self._pendingSweep = false
+        self._dirtySources = {}
+    end
+end
+
 -- ---------------------------------------------------------------------------
 -- Harvesting
 -- ---------------------------------------------------------------------------
 
---- Enumerate roster-type sources: self, group members, WoW friends,
---- guild roster, and Battle.net friends. Deferred (not dropped) when a
---- sweep is requested during combat or restrictions.
-function Names:SweepRoster()
-    if not CanHarvest() then
-        self._pendingSweep = true
-        ScheduleSweepRetry()
-        return
-    end
-    self._pendingSweep = false
-
+local function HarvestGroup(self)
     self:Add(UnitName("player"))
     local n = GetNumGroupMembers() or 0
     local inRaid = IsInRaid()
@@ -201,14 +223,18 @@ function Names:SweepRoster()
     for i = 1, (inRaid and n or n - 1) do
         self:Add(UnitName(prefix .. i))
     end
+end
 
+local function HarvestWowFriends(self)
     for i = 1, C_FriendList.GetNumFriends() or 0 do
         local ok, info = pcall(C_FriendList.GetFriendInfoByIndex, i)
         if ok and type(info) == "table" and not IsSecret(info) then
             self:Add(info.name)
         end
     end
+end
 
+local function HarvestGuild(self)
     -- Guild roster. NOTE: C_GuildInfo.GuildRoster/GuildRoster is a
     -- REQUEST (returns nothing; server-side 10s throttle) -- the read API
     -- is the classic GetNumGuildMembers/GetGuildRosterInfo pair, whose
@@ -229,18 +255,89 @@ function Names:SweepRoster()
         -- throttle keeps a still-empty cache from spamming requests.
         pcall(C_GuildInfo.GuildRoster)
     end
+end
 
+local function AddBnetAccountInfo(self, info)
+    if type(info) ~= "table" or IsSecret(info) then return end
+    self:Add(info.accountName)
+    self:Add(info.battleTag)
+    local ga = info.gameAccountInfo
+    if type(ga) == "table" and not IsSecret(ga) then
+        self:Add(ga.characterName)
+    end
+end
+
+local function HarvestBnetFriends(self)
     for i = 1, BNGetNumFriends() or 0 do
         local ok, info = pcall(C_BattleNet.GetFriendAccountInfo, i)
-        if ok and type(info) == "table" and not IsSecret(info) then
-            self:Add(info.accountName)
-            self:Add(info.battleTag)
-            local ga = info.gameAccountInfo
-            if type(ga) == "table" and not IsSecret(ga) then
-                self:Add(ga.characterName)
-            end
+        if ok then
+            AddBnetAccountInfo(self, info)
         end
     end
+end
+
+-- A presence event carries the changed friend's index. Only that row is
+-- inspected; the volatile presence fields that fired the event (area,
+-- rich presence, AFK state, ...) are irrelevant to the name registry.
+local function HarvestBnetFriend(friendIndex)
+    if not IsSpellcheckAvailable() then return end
+    if type(friendIndex) ~= "number" or IsSecret(friendIndex) then return end
+    if friendIndex < 1 or friendIndex % 1 ~= 0 then return end
+    if not CanHarvest() then
+        Names._pendingSweep = true
+        ScheduleSweepRetry()
+        return
+    end
+    if friendIndex > (BNGetNumFriends() or 0) then return end
+
+    local ok, info = pcall(C_BattleNet.GetFriendAccountInfo, friendIndex)
+    if ok then
+        AddBnetAccountInfo(Names, info)
+    end
+end
+
+local function SweepSources(self, sources, clearPending)
+    if not IsSpellcheckAvailable() then return end
+    if not CanHarvest() then
+        self._pendingSweep = true
+        ScheduleSweepRetry()
+        return
+    end
+    if clearPending then
+        self._pendingSweep = false
+    end
+
+    if sources.group then HarvestGroup(self) end
+    if sources.friends then HarvestWowFriends(self) end
+    if sources.guild then HarvestGuild(self) end
+    if sources.bnet then HarvestBnetFriends(self) end
+end
+
+local ALL_SOURCES = { group = true, friends = true, guild = true, bnet = true }
+
+--- Enumerate roster-type sources: self, group members, WoW friends,
+--- guild roster, and Battle.net friends. Deferred (not dropped) when a
+--- sweep is requested during combat or restrictions.
+function Names:SweepRoster()
+    SweepSources(self, ALL_SOURCES, true)
+end
+
+-- Roster events arrive in bursts, but the registry does not need
+-- millisecond freshness. Coalesce each dirty source into one short-deferred
+-- sweep; a Battle.net presence change never dirties the whole roster.
+local DIRTY_SWEEP_DELAY_SECONDS = 1
+
+local function ScheduleSourceSweep(source)
+    if not IsSpellcheckAvailable() then return end
+    Names._dirtySources[source] = true
+    if Names._dirtySweepScheduled then return end
+    Names._dirtySweepScheduled = true
+    C_Timer.After(DIRTY_SWEEP_DELAY_SECONDS, function()
+        Names._dirtySweepScheduled = false
+        local sources = Names._dirtySources
+        Names._dirtySources = {}
+        SweepSources(Names, sources, false)
+    end)
 end
 
 -- ---------------------------------------------------------------------------
@@ -264,6 +361,8 @@ local SENDER_EVENTS = {
 --- via OverrideYapper) restores the handlers instead of duplicating
 --- them. The trailing sweep is a cheap re-harvest.
 function Names:Init()
+    self._spellcheckAvailable = IsSpellcheckAvailable()
+
     local events = YapperTable.Events
     if not (events and events.Register) then
         self:SweepRoster()
@@ -278,17 +377,34 @@ function Names:Init()
         end, "Names")
     end
 
-    -- Roster-type refreshes trigger a guarded sweep. (No
-    -- PLAYER_ENTERING_WORLD: the boot handler unregisters the whole event
-    -- after first dispatch, which would kill this registration.)
-    for _, ev in ipairs({
-        "GROUP_ROSTER_UPDATE", "FRIENDLIST_UPDATE", "GUILD_ROSTER_UPDATE",
-        "BN_FRIEND_INFO_CHANGED",
+    -- Roster refreshes dirty only their own source and are coalesced.
+    -- FRIENDLIST_UPDATE covers character friends; Battle.net friends use
+    -- the separate BN event family. (No PLAYER_ENTERING_WORLD: the boot
+    -- handler unregisters the whole event after first dispatch, which
+    -- would kill this registration.)
+    for ev, source in pairs({
+        GROUP_ROSTER_UPDATE = "group",
+        FRIENDLIST_UPDATE   = "friends",
+        GUILD_ROSTER_UPDATE = "guild",
     }) do
         events:Register("PARENT_FRAME", ev, function()
-            Names:SweepRoster()
+            ScheduleSourceSweep(source)
         end, "Names")
     end
+
+    -- Membership changes need a Battle.net scan; ordinary presence changes
+    -- carry the affected index and inspect only that row. A nil index is
+    -- the API's "unknown/batch" form and falls back to a debounced scan.
+    events:Register("PARENT_FRAME", "BN_FRIEND_LIST_SIZE_CHANGED", function()
+        ScheduleSourceSweep("bnet")
+    end, "Names")
+    events:Register("PARENT_FRAME", "BN_FRIEND_INFO_CHANGED", function(friendIndex)
+        if type(friendIndex) == "number" then
+            HarvestBnetFriend(friendIndex)
+        else
+            ScheduleSourceSweep("bnet")
+        end
+    end, "Names")
 
     -- Leaving combat flushes a sweep deferred mid-fight.
     events:Register("PARENT_FRAME", "PLAYER_REGEN_ENABLED", function()

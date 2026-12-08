@@ -230,6 +230,13 @@ end
 
 function Spellcheck:OnConfigChanged()
     self:ApplyState()
+    -- Names is a spellcheck/autocomplete support registry. Let it track
+    -- effective enablement here as well as direct Spellcheck.Enabled edits:
+    -- global-profile inheritance changes can alter the effective value.
+    local names = YapperTable.Names
+    if names and type(names.OnSpellcheckConfigChanged) == "function" then
+        names:OnSpellcheckConfigChanged()
+    end
 end
 
 function Spellcheck:OnTextChanged(editBox, isUserInput)

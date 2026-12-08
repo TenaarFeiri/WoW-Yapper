@@ -171,6 +171,10 @@ Safety model is fail-closed:
 - No harvesting during combat (`InCombatLockdown`) — an absolute stop,
   including "safe" combat where APIs still return data.
 - No harvesting while any `Enum.AddOnRestrictionType` is enforced.
+- No harvesting while `Spellcheck.Enabled` is false: the registry exists
+  only for spellcheck/autocomplete, so the feature gate is a hard no-op
+  rather than a deferred catch-up. Disabling purges the session buffer;
+  re-enabling performs a normal guarded full sweep.
 - `ADDON_RESTRICTION_STATE_CHANGED` Activating/Active purges the buffer;
   Inactive re-sweeps. ANY harvest attempted while unsafe (sweep or
   single `Add`) defers the whole catch-up to the first moment no gate is
@@ -178,20 +182,28 @@ Safety model is fail-closed:
   dispatches can be swallowed by loading screens), while
   `PLAYER_REGEN_ENABLED` and restriction `Inactive` flush promptly.
 
-- Description: Bounded session name set fed by roster sweeps (player,
-  party/raid, friends, guild, Battle.net) and chat-sender events.
+- Description: Bounded session name set fed by an initial full roster
+  sweep (player, party/raid, friends, guild, Battle.net), source-scoped
+  debounced roster refreshes, indexed Battle.net presence harvesting, and
+  chat-sender events, active only while spellcheck is enabled.
+  `BN_FRIEND_INFO_CHANGED` inspects only its payload index; the nil/batch
+  form and `BN_FRIEND_LIST_SIZE_CHANGED` dirty only the Battle.net source.
 - Fields:
   - `_set: table` canonical lowercase name/part → true.
   - `_order: table` FIFO key list used for eviction (capacity 512).
   - `_pendingSweep: boolean` a harvest was deferred by a safety gate.
   - `_retryScheduled: boolean` a catch-up-sweep retry timer is queued.
+  - `_dirtySources: table` source keys (`group`/`friends`/`guild`/`bnet`) waiting for the coalesced sweep timer.
+  - `_dirtySweepScheduled: boolean` a dirty-source sweep timer is queued.
+  - `_spellcheckAvailable: boolean|nil` last observed spellcheck enablement, used to react only to effective transitions.
 - Methods:
-  - `Names:Add(raw) → nil`: Store a raw name after secret/combat/restriction gates; strips BattleTag discrims and normalises via `Utils:NormaliseCharName` (Forever `Firstname-Lastname`/`Firstname Lastname` → `firstname lastname`, each part indexed). Rejects oversized inputs (>128 raw / >64 normalised bytes) and strings with no letter-ish byte, bounding stored-key size and keeping punctuation/digit junk out of the ring. ([`../Src/Names.lua#L113`](../Src/Names.lua#L113))
-  - `Names:IsName(token) → boolean`: True when a token is a known player name, case-insensitive. ([`../Src/Names.lua#L154`](../Src/Names.lua#L154))
-  - `Names:FindByPrefix(lowerPrefix) → string|nil`: First stored name extending the prefix; autocomplete tier source. ([`../Src/Names.lua#L162`](../Src/Names.lua#L162))
-  - `Names:Clear() → nil`: Purge the registry. ([`../Src/Names.lua#L176`](../Src/Names.lua#L176))
-  - `Names:SweepRoster() → nil`: Harvest self/group/friends/guild/Battle.net rosters; defers while unsafe. ([`../Src/Names.lua#L188`](../Src/Names.lua#L188))
-  - `Names:Init() → nil`: Register chat-sender, roster, regen-flush, and restriction-transition handlers, then sweep. Idempotent — all registrations are keyed `handlerId "Names"`, so re-calling it (e.g. `OverrideYapper` re-enable after `UnregisterAll`) restores handlers rather than duplicating them. ([`../Src/Names.lua#L266`](../Src/Names.lua#L266))
+  - `Names:Add(raw) → nil`: Store a raw name after spellcheck/secret/combat/restriction gates; strips BattleTag discrims and normalises via `Utils:NormaliseCharName` (Forever `Firstname-Lastname`/`Firstname Lastname` → `firstname lastname`, each part indexed). Rejects oversized inputs (>128 raw / >64 normalised bytes) and strings with no letter-ish byte, bounding stored-key size and keeping punctuation/digit junk out of the ring. ([`../Src/Names.lua#L126`](../Src/Names.lua#L126))
+  - `Names:IsName(token) → boolean`: True when a token is a known player name, case-insensitive. ([`../Src/Names.lua#L168`](../Src/Names.lua#L168))
+  - `Names:FindByPrefix(lowerPrefix) → string|nil`: First stored name extending the prefix; autocomplete tier source. ([`../Src/Names.lua#L176`](../Src/Names.lua#L176))
+  - `Names:Clear() → nil`: Purge the registry. ([`../Src/Names.lua#L190`](../Src/Names.lua#L190))
+  - `Names:OnSpellcheckConfigChanged() → nil`: Live-follow effective `Spellcheck.Enabled` transitions: disabling purges names and cancels pending/dirty harvest state, while enabling requests a guarded full sweep. Called by `Spellcheck:OnConfigChanged`, which also covers effective changes from profile inheritance. ([`../Src/Names.lua#L199`](../Src/Names.lua#L199))
+  - `Names:SweepRoster() → nil`: Harvest self/group/friends/guild/Battle.net rosters; no-ops while spellcheck is disabled and defers while unsafe. Event handlers normally sweep only their dirty source rather than calling this full sweep. ([`../Src/Names.lua#L321`](../Src/Names.lua#L321))
+  - `Names:Init() → nil`: Register chat-sender, source-scoped roster, indexed-Battle.net, regen-flush, and restriction-transition handlers, then sweep when spellcheck is enabled. Idempotent — all registrations are keyed `handlerId "Names"`, so re-calling it (e.g. `OverrideYapper` re-enable after `UnregisterAll`) restores handlers rather than duplicating them. ([`../Src/Names.lua#L363`](../Src/Names.lua#L363))
 
 ## Spellcheck
 
@@ -307,41 +319,41 @@ Bound when overlay exists; reacts to text/cursor updates.
 
 - Description: UI state machine for recolour refresh, hint, and suggestions.
 - Methods:
-  - `Spellcheck:GetScrollOffset() → number`: Derive the horizontal scroll offset of a single-line EditBox. ([`../Src/Spellcheck/UI.lua#L1249`](../Src/Spellcheck/UI.lua#L1249))
-  - `Spellcheck:MeasureText(text) → number`: Measure text width using a FontString matching the editbox's current font and spacing. ([`../Src/Spellcheck/UI.lua#L1223`](../Src/Spellcheck/UI.lua#L1223))
-  - `Spellcheck:ApplyOverlayFont(fontString, maxSize) → number`: Apply the editbox's font to a FontString, optionally clamped to maxSize. Returns the effective size. ([`../Src/Spellcheck/UI.lua#L1209`](../Src/Spellcheck/UI.lua#L1209))
-  - `Spellcheck:GetCaretXOffset() → number`: Compute the X offset of the caret for tooltip positioning, clamped to the visible text area. ([`../Src/Spellcheck/UI.lua#L1182`](../Src/Spellcheck/UI.lua#L1182))
-  - `Spellcheck:SetSpellcheckOffset(hintX, hintY, suggestX, suggestY) → nil`: Set manual pixel offsets for spellcheck tooltips. ([`../Src/Spellcheck/UI.lua#L561`](../Src/Spellcheck/UI.lua#L561))
+  - `Spellcheck:GetScrollOffset() → number`: Derive the horizontal scroll offset of a single-line EditBox. ([`../Src/Spellcheck/UI.lua#L1256`](../Src/Spellcheck/UI.lua#L1256))
+  - `Spellcheck:MeasureText(text) → number`: Measure text width using a FontString matching the editbox's current font and spacing. ([`../Src/Spellcheck/UI.lua#L1230`](../Src/Spellcheck/UI.lua#L1230))
+  - `Spellcheck:ApplyOverlayFont(fontString, maxSize) → number`: Apply the editbox's font to a FontString, optionally clamped to maxSize. Returns the effective size. ([`../Src/Spellcheck/UI.lua#L1216`](../Src/Spellcheck/UI.lua#L1216))
+  - `Spellcheck:GetCaretXOffset() → number`: Compute the X offset of the caret for tooltip positioning, clamped to the visible text area. ([`../Src/Spellcheck/UI.lua#L1189`](../Src/Spellcheck/UI.lua#L1189))
+  - `Spellcheck:SetSpellcheckOffset(hintX, hintY, suggestX, suggestY) → nil`: Set manual pixel offsets for spellcheck tooltips. ([`../Src/Spellcheck/UI.lua#L568`](../Src/Spellcheck/UI.lua#L568))
   - `Bind` [`../Src/Spellcheck/UI.lua#L35`](../Src/Spellcheck/UI.lua#L35)
   - `BindMultiline` [`../Src/Spellcheck/UI.lua#L72`](../Src/Spellcheck/UI.lua#L72)
   - `UnbindMultiline` [`../Src/Spellcheck/UI.lua#L127`](../Src/Spellcheck/UI.lua#L127)
   - `UnloadAllDictionaries` [`../Src/Spellcheck/UI.lua#L162`](../Src/Spellcheck/UI.lua#L162)
   - `ApplyState` [`../Src/Spellcheck/UI.lua#L201`](../Src/Spellcheck/UI.lua#L201)
   - `OnConfigChanged` [`../Src/Spellcheck/UI.lua#L231`](../Src/Spellcheck/UI.lua#L231)
-  - `OnTextChanged` [`../Src/Spellcheck/UI.lua#L235`](../Src/Spellcheck/UI.lua#L235)
-  - `OnCursorChanged` [`../Src/Spellcheck/UI.lua#L276`](../Src/Spellcheck/UI.lua#L276)
-  - `OnOverlayHide` [`../Src/Spellcheck/UI.lua#L314`](../Src/Spellcheck/UI.lua#L314)
-  - `ScheduleRefresh` [`../Src/Spellcheck/UI.lua#L322`](../Src/Spellcheck/UI.lua#L322)
-  - `Rebuild` [`../Src/Spellcheck/UI.lua#L341`](../Src/Spellcheck/UI.lua#L341)
-  - `EnsureMeasureFontString` [`../Src/Spellcheck/UI.lua#L355`](../Src/Spellcheck/UI.lua#L355)
-  - `EnsureSuggestionFrame` [`../Src/Spellcheck/UI.lua#L370`](../Src/Spellcheck/UI.lua#L370)
-  - `SuggestionsEqual` [`../Src/Spellcheck/UI.lua#L462`](../Src/Spellcheck/UI.lua#L462)
-  - `EnsureHintFrame` [`../Src/Spellcheck/UI.lua#L472`](../Src/Spellcheck/UI.lua#L472)
-  - `CancelHintTimer` [`../Src/Spellcheck/UI.lua#L498`](../Src/Spellcheck/UI.lua#L498)
-  - `ScheduleHintShow` [`../Src/Spellcheck/UI.lua#L510`](../Src/Spellcheck/UI.lua#L510)
+  - `OnTextChanged` [`../Src/Spellcheck/UI.lua#L242`](../Src/Spellcheck/UI.lua#L242)
+  - `OnCursorChanged` [`../Src/Spellcheck/UI.lua#L283`](../Src/Spellcheck/UI.lua#L283)
+  - `OnOverlayHide` [`../Src/Spellcheck/UI.lua#L321`](../Src/Spellcheck/UI.lua#L321)
+  - `ScheduleRefresh` [`../Src/Spellcheck/UI.lua#L329`](../Src/Spellcheck/UI.lua#L329)
+  - `Rebuild` [`../Src/Spellcheck/UI.lua#L348`](../Src/Spellcheck/UI.lua#L348)
+  - `EnsureMeasureFontString` [`../Src/Spellcheck/UI.lua#L362`](../Src/Spellcheck/UI.lua#L362)
+  - `EnsureSuggestionFrame` [`../Src/Spellcheck/UI.lua#L377`](../Src/Spellcheck/UI.lua#L377)
+  - `SuggestionsEqual` [`../Src/Spellcheck/UI.lua#L469`](../Src/Spellcheck/UI.lua#L469)
+  - `EnsureHintFrame` [`../Src/Spellcheck/UI.lua#L479`](../Src/Spellcheck/UI.lua#L479)
+  - `CancelHintTimer` [`../Src/Spellcheck/UI.lua#L505`](../Src/Spellcheck/UI.lua#L505)
+  - `ScheduleHintShow` [`../Src/Spellcheck/UI.lua#L517`](../Src/Spellcheck/UI.lua#L517)
   - `ShowHint` [`../Src/Spellcheck/UI.lua#L576`](../Src/Spellcheck/UI.lua#L576)
-  - `HideHint` [`../Src/Spellcheck/UI.lua#L624`](../Src/Spellcheck/UI.lua#L624)
-  - `UpdateHint` [`../Src/Spellcheck/UI.lua#L608`](../Src/Spellcheck/UI.lua#L608)
-  - `IsSuggestionOpen` [`../Src/Spellcheck/UI.lua#L631`](../Src/Spellcheck/UI.lua#L631)
-  - `IsSuggestionEligible` [`../Src/Spellcheck/UI.lua#L635`](../Src/Spellcheck/UI.lua#L635)
-  - `HandleKeyDown` [`../Src/Spellcheck/UI.lua#L649`](../Src/Spellcheck/UI.lua#L649)
-  - `MoveSelection` [`../Src/Spellcheck/UI.lua#L706`](../Src/Spellcheck/UI.lua#L706)
-  - `RefreshSuggestionSelection` [`../Src/Spellcheck/UI.lua#L728`](../Src/Spellcheck/UI.lua#L728)
-  - `OpenOrCycleSuggestions` [`../Src/Spellcheck/UI.lua#L760`](../Src/Spellcheck/UI.lua#L760)
-  - `ShowSuggestions` [`../Src/Spellcheck/UI.lua#L791`](../Src/Spellcheck/UI.lua#L791)
-  - `NextSuggestionsPage` [`../Src/Spellcheck/UI.lua#L926`](../Src/Spellcheck/UI.lua#L926)
-  - `HideSuggestions` [`../Src/Spellcheck/UI.lua#L953`](../Src/Spellcheck/UI.lua#L953)
-  - `ApplySuggestion` [`../Src/Spellcheck/UI.lua#L977`](../Src/Spellcheck/UI.lua#L977)
+  - `HideHint` [`../Src/Spellcheck/UI.lua#L610`](../Src/Spellcheck/UI.lua#L610)
+  - `UpdateHint` [`../Src/Spellcheck/UI.lua#L615`](../Src/Spellcheck/UI.lua#L615)
+  - `IsSuggestionOpen` [`../Src/Spellcheck/UI.lua#L638`](../Src/Spellcheck/UI.lua#L638)
+  - `IsSuggestionEligible` [`../Src/Spellcheck/UI.lua#L642`](../Src/Spellcheck/UI.lua#L642)
+  - `HandleKeyDown` [`../Src/Spellcheck/UI.lua#L656`](../Src/Spellcheck/UI.lua#L656)
+  - `MoveSelection` [`../Src/Spellcheck/UI.lua#L713`](../Src/Spellcheck/UI.lua#L713)
+  - `RefreshSuggestionSelection` [`../Src/Spellcheck/UI.lua#L735`](../Src/Spellcheck/UI.lua#L735)
+  - `OpenOrCycleSuggestions` [`../Src/Spellcheck/UI.lua#L767`](../Src/Spellcheck/UI.lua#L767)
+  - `ShowSuggestions` [`../Src/Spellcheck/UI.lua#L798`](../Src/Spellcheck/UI.lua#L798)
+  - `NextSuggestionsPage` [`../Src/Spellcheck/UI.lua#L933`](../Src/Spellcheck/UI.lua#L933)
+  - `HideSuggestions` [`../Src/Spellcheck/UI.lua#L960`](../Src/Spellcheck/UI.lua#L960)
+  - `ApplySuggestion` [`../Src/Spellcheck/UI.lua#L984`](../Src/Spellcheck/UI.lua#L984)
 - Fields:
   - `HintDelay: number` ([`../Src/Spellcheck/UI.lua#L551`](../Src/Spellcheck/UI.lua#L551)).
 - Callbacks fired:

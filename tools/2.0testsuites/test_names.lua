@@ -41,10 +41,11 @@ local function drainTimers()
     for _, fn in ipairs(q) do fn() end
 end
 
--- Controllable safety flags.
-local COMBAT       = false
-local RESTRICTED   = false
-local FOREVER_MODE = false
+-- Controllable safety/feature flags.
+local COMBAT              = false
+local RESTRICTED          = false
+local FOREVER_MODE        = false
+local SPELLCHECK_ENABLED  = true
 
 _G.InCombatLockdown = function() return COMBAT end
 
@@ -86,9 +87,15 @@ _G.UnitName = function(unit)
 end
 _G.GetNumGroupMembers = function() return ROSTER.groupN end
 _G.IsInRaid           = function() return ROSTER.inRaid end
+local FRIEND_READS = 0
+local GUILD_READS  = 0
+local BNET_READS   = 0
 _G.C_FriendList = {
     GetNumFriends        = function() return #ROSTER.friends end,
-    GetFriendInfoByIndex = function(i) return ROSTER.friends[i] end,
+    GetFriendInfoByIndex = function(i)
+        FRIEND_READS = FRIEND_READS + 1
+        return ROSTER.friends[i]
+    end,
 }
 -- Guild API shape: C_GuildInfo.GuildRoster is a REQUEST (returns nothing)
 -- and the reads are GetNumGuildMembers/GetGuildRosterInfo globals.
@@ -100,10 +107,16 @@ _G.C_GuildInfo = {
 _G.GuildRoster = nil
 _G.IsInGuild          = function() return IN_GUILD end
 _G.GetNumGuildMembers = function() return #ROSTER.guild end
-_G.GetGuildRosterInfo = function(i) return ROSTER.guild[i] end
+_G.GetGuildRosterInfo = function(i)
+    GUILD_READS = GUILD_READS + 1
+    return ROSTER.guild[i]
+end
 _G.BNGetNumFriends = function() return #ROSTER.bnFriends end
 _G.C_BattleNet = {
-    GetFriendAccountInfo = function(i) return ROSTER.bnFriends[i] end,
+    GetFriendAccountInfo = function(i)
+        BNET_READS = BNET_READS + 1
+        return ROSTER.bnFriends[i]
+    end,
 }
 
 local YapperName = "Yapper"
@@ -127,6 +140,13 @@ YapperTable.Utils.Print = function() end
 YapperTable.LockdownPolicy = {
     IsCombatLockdown              = function() return COMBAT end,
     IsAnyAddOnRestrictionActive   = function() return RESTRICTED end,
+}
+
+-- Names is a spellcheck/autocomplete support structure: this stand-in
+-- controls its feature gate until the real Spellcheck module is loaded in
+-- the final consumer test.
+YapperTable.Spellcheck = {
+    IsEnabled = function() return SPELLCHECK_ENABLED end,
 }
 
 -- Events mock: captures registrations so tests can dispatch by event name.
@@ -156,8 +176,12 @@ local function reset()
     Names:Clear()
     Names._pendingSweep = false
     Names._retryScheduled = false
+    Names._dirtySources = {}
+    Names._dirtySweepScheduled = false
     TIMER_QUEUE = {}
+    FRIEND_READS, GUILD_READS, BNET_READS = 0, 0, 0
     COMBAT, RESTRICTED = false, false
+    SPELLCHECK_ENABLED = true
 end
 
 -- ===========================================================================
@@ -411,6 +435,150 @@ ROSTER.groupN = 2
 ROSTER.raid   = { "Raiderone", "Raidertwo" }
 Names:SweepRoster()
 check("raid members harvested", Names:IsName("raiderone") and Names:IsName("raidertwo"))
+
+-- ===========================================================================
+print("\nTest 7b: roster events are source-scoped and coalesced")
+-- ===========================================================================
+local function primeSourceRoster()
+    ROSTER.player   = "SourceTester"
+    ROSTER.groupN   = 0
+    ROSTER.inRaid   = false
+    ROSTER.party    = {}
+    ROSTER.raid     = {}
+    ROSTER.friends  = { { name = "WowFriendone" }, { name = "WowFriendtwo" } }
+    ROSTER.guild    = { "GuildSourceone", "GuildSourcetwo" }
+    ROSTER.bnFriends = {
+        { accountName = "AlphaAccount", battleTag = "Alpha#1111",
+          gameAccountInfo = { characterName = "AlphaChar" } },
+        { accountName = "BetaAccount", battleTag = "Beta#2222",
+          gameAccountInfo = { characterName = "BetaChar" } },
+    }
+end
+
+-- Numeric BN presence events inspect exactly the affected row. They must
+-- not rescan the character-friend, guild, or remaining Battle.net rosters.
+reset()
+primeSourceRoster()
+fire("BN_FRIEND_INFO_CHANGED", 99)
+check("out-of-range BN index reads nothing", BNET_READS == 0)
+fire("BN_FRIEND_INFO_CHANGED", 2)
+check("indexed BN account harvested", Names:IsName("betaaccount"))
+check("indexed BN battletag harvested", Names:IsName("beta"))
+check("indexed BN character harvested", Names:IsName("betachar"))
+check("other BN row not scanned", not Names:IsName("alphaaccount"))
+check("indexed BN event read one row", BNET_READS == 1, BNET_READS)
+check("indexed BN event skipped wow friends", FRIEND_READS == 0)
+check("indexed BN event skipped guild", GUILD_READS == 0)
+
+-- A nil BN index is the unknown/batch form: debounce a Battle.net-only
+-- sweep. Duplicate events inside the window collapse into one sweep.
+reset()
+primeSourceRoster()
+fire("BN_FRIEND_INFO_CHANGED")
+fire("BN_FRIEND_INFO_CHANGED")
+check("nil BN event does not scan immediately", BNET_READS == 0)
+check("nil BN event marks bnet dirty", Names._dirtySources.bnet == true)
+drainTimers()
+check("nil BN event coalesces to one bnet sweep", BNET_READS == 2, BNET_READS)
+check("nil BN sweep harvested both rows",
+    Names:IsName("alphachar") and Names:IsName("betachar"))
+check("nil BN sweep skipped wow friends", FRIEND_READS == 0)
+check("nil BN sweep skipped guild", GUILD_READS == 0)
+
+-- Character-friend updates scan only C_FriendList, even when repeated.
+reset()
+primeSourceRoster()
+fire("FRIENDLIST_UPDATE")
+fire("FRIENDLIST_UPDATE")
+check("friendlist update does not scan immediately", FRIEND_READS == 0)
+drainTimers()
+check("friendlist updates coalesce", FRIEND_READS == 2, FRIEND_READS)
+check("character friends harvested",
+    Names:IsName("wowfriendone") and Names:IsName("wowfriendtwo"))
+check("friendlist update skipped guild", GUILD_READS == 0)
+check("friendlist update skipped bnet", BNET_READS == 0)
+check("friendlist update did not harvest bnet", not Names:IsName("alphachar"))
+
+-- Guild updates scan only the guild roster, even when repeated.
+reset()
+primeSourceRoster()
+fire("GUILD_ROSTER_UPDATE", true)
+fire("GUILD_ROSTER_UPDATE", true)
+drainTimers()
+check("guild updates coalesce", GUILD_READS == 2, GUILD_READS)
+check("guild update harvested guild names",
+    Names:IsName("guildsourceone") and Names:IsName("guildsourcetwo"))
+check("guild update skipped wow friends", FRIEND_READS == 0)
+check("guild update skipped bnet", BNET_READS == 0)
+
+-- Battle.net membership changes scan only Battle.net friends.
+reset()
+primeSourceRoster()
+fire("BN_FRIEND_LIST_SIZE_CHANGED", 12345)
+check("BN size change does not scan immediately", BNET_READS == 0)
+drainTimers()
+check("BN size change scans bnet once", BNET_READS == 2, BNET_READS)
+check("BN size change skipped wow friends", FRIEND_READS == 0)
+check("BN size change skipped guild", GUILD_READS == 0)
+check("BN size change harvested names", Names:IsName("alphachar"))
+
+-- Presence events remain fail-closed: in combat they do not inspect even
+-- one row, and the existing catch-up sweep performs the recovery later.
+reset()
+primeSourceRoster()
+COMBAT = true
+fire("BN_FRIEND_INFO_CHANGED", 1)
+check("combat BN event reads nothing", BNET_READS == 0)
+check("combat BN event queues catch-up", Names._pendingSweep == true)
+COMBAT = false
+drainTimers()
+check("combat BN catch-up eventually harvests", Names:IsName("alphachar"))
+
+-- ===========================================================================
+print("\nTest 7c: spellcheck disabled makes the registry a no-op")
+-- ===========================================================================
+-- Disabling clears the session buffer and cancels catch-up work instead
+-- of treating the feature toggle like a temporary combat/restriction gate.
+reset()
+primeSourceRoster()
+Names:Add("BeforeDisable")
+check("name present before disable", Names:IsName("beforedisable"))
+COMBAT = true
+Names:Add("DroppedBeforeDisable")
+check("combat catch-up pending before disable", Names._pendingSweep == true)
+COMBAT = false
+SPELLCHECK_ENABLED = false
+Names:OnSpellcheckConfigChanged()
+check("disable clears names", not Names:IsName("beforedisable") and #Names._order == 0)
+check("disable cancels pending sweep", Names._pendingSweep == false)
+
+-- While disabled, direct adds and every roster event are hard no-ops:
+-- no API row reads, no dirty timers, and no deferred retry chain.
+Names:Add("DisabledName")
+check("Add no-ops while spellcheck disabled", not Names:IsName("disabledname"))
+check("disabled Add does not queue catch-up", Names._pendingSweep == false)
+fire("BN_FRIEND_INFO_CHANGED", 1)
+check("disabled indexed BN event reads nothing", BNET_READS == 0)
+fire("BN_FRIEND_INFO_CHANGED")
+fire("FRIENDLIST_UPDATE")
+fire("GUILD_ROSTER_UPDATE", true)
+fire("BN_FRIEND_LIST_SIZE_CHANGED", 12345)
+check("disabled roster events dirty nothing", next(Names._dirtySources) == nil)
+drainTimers()
+check("disabled events perform no friend reads", FRIEND_READS == 0)
+check("disabled events perform no guild reads", GUILD_READS == 0)
+check("disabled events perform no bnet reads", BNET_READS == 0)
+check("disabled events store nothing", #Names._order == 0)
+
+-- Re-enabling performs the normal guarded full sweep and repopulates all
+-- sources without waiting for another roster event.
+SPELLCHECK_ENABLED = true
+Names:OnSpellcheckConfigChanged()
+check("enable sweeps character friends", Names:IsName("wowfriendone"))
+check("enable sweeps guild", Names:IsName("guildsourceone"))
+check("enable sweeps bnet", Names:IsName("alphachar"))
+check("enable sweep read all sources", FRIEND_READS == 2 and GUILD_READS == 2 and BNET_READS == 2,
+    FRIEND_READS .. "/" .. GUILD_READS .. "/" .. BNET_READS)
 
 -- ===========================================================================
 print("\nTest 8: ring capacity + eviction")

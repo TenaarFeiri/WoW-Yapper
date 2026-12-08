@@ -1,3 +1,8 @@
+# 2.4.13
+
+### Bug Fixes
+- Fixed issue where Yapper was doing excessive, unnecessary work during certain BN friend events, which could cause stuttering.
+
 # 2.4.12
 
 ### Changes
