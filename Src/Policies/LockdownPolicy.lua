@@ -13,12 +13,19 @@ YapperTable.LockdownPolicy = LockdownPolicy
 -- Addon restriction API (WoW 12.x: C_RestrictedActions / Enum.AddOnRestriction*)
 -- ---------------------------------------------------------------------------
 
+-- Static capability probe: the C_RestrictedActions surface exists or not at
+-- load time and never changes, but the check ran ~13k times per combat
+-- engagement through the gate chains. Probe once, cache the answer.
+local hasAddOnRestrictionAPI = nil
+
 --- True when the client exposes the C_RestrictedActions surface.
 --- @return boolean
 function LockdownPolicy:HasAddOnRestrictionAPI()
-    return type(C_RestrictedActions) == "table"
+    if hasAddOnRestrictionAPI ~= nil then return hasAddOnRestrictionAPI end
+    hasAddOnRestrictionAPI = type(C_RestrictedActions) == "table"
         and type(C_RestrictedActions.IsAddOnRestrictionActive) == "function"
         and type(Enum.AddOnRestrictionType) == "table"
+    return hasAddOnRestrictionAPI
 end
 
 --- Returns true when a single Enum.AddOnRestrictionType is enforced.
@@ -32,6 +39,26 @@ function LockdownPolicy:IsAddOnRestrictionActive(restrictionType)
     return ok and active == true
 end
 
+-- The restriction set only changes when the client dispatches
+-- ADDON_RESTRICTION_STATE_CHANGED, so the any-restriction answer is memoised
+-- and invalidated on that event. The memo carries a short TTL because event
+-- invalidation alone cannot cover one window: the Activating dispatch
+-- precedes enforcement, so a read at that moment can still see "clean" and
+-- cache it; the TTL self-heals once enforcement lands. The per-value
+-- IsSecret gates make that brief window safe regardless.
+local RESTRICTION_MEMO_TTL_SEC = 0.1
+local anyRestrictionMemo = nil -- { value, at }
+local restrictionWatcher = nil
+
+local function EnsureRestrictionWatcher()
+    if restrictionWatcher then return end
+    restrictionWatcher = CreateFrame("Frame")
+    restrictionWatcher:SetScript("OnEvent", function()
+        anyRestrictionMemo = nil
+    end)
+    restrictionWatcher:RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED")
+end
+
 --- Returns true while ANY addon restriction type is enforced. Non-chat
 --- restrictions leave messaging usable but poison Blizzard-produced data
 --- (unit names, etc.) with secret values, so tainted calls into Blizzard
@@ -39,13 +66,22 @@ end
 --- comparisons inside Blizzard code.
 --- @return boolean
 function LockdownPolicy:IsAnyAddOnRestrictionActive()
-    if not self:HasAddOnRestrictionAPI() then return false end
-    for _, restrictionType in pairs(Enum.AddOnRestrictionType) do
-        if self:IsAddOnRestrictionActive(restrictionType) then
-            return true
+    local memo = anyRestrictionMemo
+    if memo and (GetTime() - memo.at) < RESTRICTION_MEMO_TTL_SEC then
+        return memo.value
+    end
+    local value = false
+    if self:HasAddOnRestrictionAPI() then
+        EnsureRestrictionWatcher()
+        for _, restrictionType in pairs(Enum.AddOnRestrictionType) do
+            if self:IsAddOnRestrictionActive(restrictionType) then
+                value = true
+                break
+            end
         end
     end
-    return false
+    anyRestrictionMemo = { value = value, at = GetTime() }
+    return value
 end
 
 -- Returns true if chat messaging security restrictions are active.

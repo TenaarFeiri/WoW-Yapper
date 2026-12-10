@@ -85,6 +85,18 @@ After resolving all markers, run `python3 tools/check_doc_refs.py`, inspect the 
   duck-typing, input validation, and deliberate capability probes
   (`LockdownPolicy:HasAddOnRestrictionAPI`, `Utils:HasRegionalUniqueNames`,
   the `IsForeverClient` detection block).
+- Name harvesting (`Names.lua`) scales with social-graph size (guild
+  roster, friends, Battle.net): `GUILD_ROSTER_UPDATE` fires for presence
+  churn that never changes the member list, and a full re-harvest per
+  update measured 8.8 ms/frame plus a 54 ms combat-exit flush on a
+  roster-heavy RP realm (loaded guild + slow CPU). Keep the gates ahead of
+  every string op, the guild source count-gated with a slow periodic
+  refresh, large rosters chunked per frame, and the exit flush free of
+  whole-roster synchronous work. Profiles on dev machines with cold
+  rosters look innocent — the cost only shows at roster scale.
+- `Utils:HasRegionalUniqueNames` is a live probe by contract: the test
+  suite toggles the global between calls and asserts fresh reads, so it
+  must never be memoised (a session cache broke `test_forever_names`).
 
 ## Design notes
 

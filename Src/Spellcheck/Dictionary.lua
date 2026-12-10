@@ -228,6 +228,9 @@ function Spellcheck:RegisterDictionary(locale, data, owner)
         }
     end
 
+    -- Availability may have changed: clear the memoised locale resolution.
+    self._localeCache = nil
+
     local dict = self.Dictionaries[locale]
     dict["ngramIndex" .. n2] = ngramIndex2
     dict["ngramIndex" .. n3] = ngramIndex3
@@ -530,6 +533,13 @@ function Spellcheck:EnsureLocale(locale, force)
     end
     if self._failedLocaleLoads[locale] then
         return false
+    end
+
+    -- Availability check BEFORE LoadDictionary: GetLocale consults this on
+    -- every query (spellcheck rebuilds, suggestion lookups, sends), so the
+    -- healthy loaded path must stay off the load machinery entirely.
+    if self:IsLocaleAvailable(locale) then
+        return true
     end
 
     self:LoadDictionary(locale)

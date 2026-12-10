@@ -357,6 +357,8 @@ end
 --- enabled; Blizzard's own gate inside its chat editbox.
 --- Deliberately independent of IsForeverClient(): if the naming scheme ever
 --- ships on mainline, Yapper's behaviour follows automatically.
+--- NOTE: deliberately not memoised -- the value is a live probe by contract
+--- (the test suite toggles the global between calls and asserts fresh reads).
 --- @return boolean
 function Utils:HasRegionalUniqueNames()
     if type(RegionalUniqueNamesEnabled) ~= "function" then return false end

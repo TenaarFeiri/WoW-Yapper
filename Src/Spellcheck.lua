@@ -688,6 +688,7 @@ end
 --- cannot keep spamming errors or leaking memory.
 function Spellcheck:_PurgeEngine(familyId, reason)
     if type(familyId) ~= "string" or familyId == "" then return end
+    self._localeCache = nil
     self._failedEngines = self._failedEngines or {}
     self._failedEngines[familyId] = reason or "purged"
 
@@ -801,6 +802,18 @@ function Spellcheck:IsEnabled()
 end
 
 function Spellcheck:GetLocale()
+    -- Hot path: every spellcheck rebuild, suggestion lookup and send walks
+    -- through here. Memoise the resolution; lifecycle events that can change
+    -- the answer (ApplyState, RegisterDictionary, _PurgeEngine,
+    -- UnloadAllDictionaries) clear the memo explicitly.
+    if self._localeCache then
+        return self._localeCache
+    end
+    self._localeCache = self:ResolveLocale()
+    return self._localeCache
+end
+
+function Spellcheck:ResolveLocale()
     local cfg = self:GetConfig()
     if type(cfg.Locale) == "string" and cfg.Locale ~= "" then
         if not self:IsEnabled() or self:EnsureLocale(cfg.Locale) then
@@ -840,7 +853,13 @@ function Spellcheck:GetDictionary()
     if not self:IsEnabled() then return nil end
     local locale = self:GetLocale()
     if not self.Dictionaries[locale] then
-        self:LoadDictionary(locale)
+        -- Respect the failure gate: without this, a locale that failed to
+        -- come up (addon missing or disabled on disk, purged engine)
+        -- re-runs LoadDictionary -- and any registered builder, which
+        -- copies the full word/phonetic tables -- on every lookup.
+        if not self._failedLocaleLoads or not self._failedLocaleLoads[locale] then
+            self:LoadDictionary(locale)
+        end
         self:EnsureLocale(locale)
     end
     return self.Dictionaries[locale]

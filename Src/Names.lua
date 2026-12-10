@@ -26,6 +26,7 @@ YapperTable.Names = Names
 
 local string_lower  = string.lower
 local string_gmatch = string.gmatch
+local math_min      = math.min
 local ipairs        = ipairs
 local pcall         = pcall
 local type          = type
@@ -34,6 +35,16 @@ local type          = type
 -- city traffic. Oldest entries evict first.
 local CAPACITY = 512
 
+-- Guild harvest scaling: GUILD_ROSTER_UPDATE fires for presence churn
+-- (online/offline) that never changes the member list, so a full re-harvest
+-- of a roster-heavy guild per update dominated Yapper's self time on RP
+-- realms. The count gate skips unchanged rosters (a slow periodic refresh is
+-- the safety net for same-count changes), and large rosters are harvested in
+-- per-frame chunks so no single frame -- the combat-exit flush lands on the
+-- regen frame -- carries the whole list.
+local GUILD_REFRESH_SECONDS = 300
+local GUILD_HARVEST_CHUNK   = 40
+
 Names._set                 = {}     -- canonical lowercase key -> true
 Names._order               = {}     -- FIFO eviction order
 Names._pendingSweep        = false  -- a sweep was requested while unsafe
@@ -41,6 +52,9 @@ Names._retryScheduled      = false  -- a deferred-sweep retry is queued
 Names._dirtySources        = {}     -- debounced source-specific sweeps
 Names._dirtySweepScheduled = false  -- a dirty-source sweep timer is queued
 Names._spellcheckAvailable = nil    -- last observed Spellcheck.Enabled state
+Names._lastGuildCount      = nil    -- membership count at the last guild harvest
+Names._lastGuildHarvestAt  = nil    -- GetTime() of the last guild harvest
+Names._guildHarvest        = nil    -- in-flight chunked guild harvest job
 
 -- ---------------------------------------------------------------------------
 -- Gates
@@ -190,6 +204,10 @@ end
 function Names:Clear()
     self._set = {}
     self._order = {}
+    -- Purged registry: the guild count gate must not skip the rebuild, and
+    -- any in-flight chunked harvest is obsolete.
+    self._lastGuildCount = nil
+    self._guildHarvest = nil
 end
 
 --- Live follow Spellcheck.Enabled. Disabling drops the session buffer and
@@ -234,6 +252,28 @@ local function HarvestWowFriends(self)
     end
 end
 
+--- Advance the chunked guild harvest by one chunk; re-queues while entries
+--- remain. Cancelled by Clear() (purge) and superseded by a newer harvest.
+local function ProcessGuildHarvestChunk(self)
+    local job = self._guildHarvest
+    if not job then return end
+    local endIdx = math_min(job.cursor + GUILD_HARVEST_CHUNK - 1, job.total)
+    for i = job.cursor, endIdx do
+        local ok, name = pcall(GetGuildRosterInfo, i)
+        if ok then
+            self:Add(name)
+        end
+    end
+    job.cursor = endIdx + 1
+    if job.cursor <= job.total then
+        C_Timer.After(0, function()
+            ProcessGuildHarvestChunk(self)
+        end)
+    else
+        self._guildHarvest = nil
+    end
+end
+
 local function HarvestGuild(self)
     -- Guild roster. NOTE: C_GuildInfo.GuildRoster/GuildRoster is a
     -- REQUEST (returns nothing; server-side 10s throttle) -- the read API
@@ -243,17 +283,41 @@ local function HarvestGuild(self)
     -- strings under restrictions: each result still passes through
     -- Add()'s IsSecret gate.
     local gn = GetNumGuildMembers() or 0
-    for i = 1, gn do
-        local ok, name = pcall(GetGuildRosterInfo, i)
-        if ok then
-            self:Add(name)
-        end
+    local now = GetTime()
+    if gn > 0 and gn == self._lastGuildCount
+        and (now - (self._lastGuildHarvestAt or 0)) < GUILD_REFRESH_SECONDS then
+        return
     end
     if gn == 0 and IsInGuild() then
         -- Guilded but cache cold: request a refresh. The resulting
         -- GUILD_ROSTER_UPDATE re-sweeps once data lands; the 10s
         -- throttle keeps a still-empty cache from spamming requests.
         pcall(C_GuildInfo.GuildRoster)
+        return
+    end
+
+    -- Chunked: the first chunk runs synchronously (small rosters and the
+    -- test harness stay synchronous), the remainder yields a chunk per
+    -- frame so a roster-heavy flush never costs more than a couple of ms
+    -- in any single frame.
+    self._lastGuildCount = gn
+    self._lastGuildHarvestAt = now
+    self._guildHarvest = { cursor = 1, total = gn }
+    local job = self._guildHarvest
+    local endIdx = math_min(job.cursor + GUILD_HARVEST_CHUNK - 1, job.total)
+    for i = job.cursor, endIdx do
+        local ok, name = pcall(GetGuildRosterInfo, i)
+        if ok then
+            self:Add(name)
+        end
+    end
+    job.cursor = endIdx + 1
+    if job.cursor <= job.total then
+        C_Timer.After(0, function()
+            ProcessGuildHarvestChunk(self)
+        end)
+    else
+        self._guildHarvest = nil
     end
 end
 

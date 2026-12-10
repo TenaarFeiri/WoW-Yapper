@@ -160,6 +160,7 @@ end
 
 --- Completely purge all dictionary data from memory.
 function Spellcheck:UnloadAllDictionaries(purgeNow)
+    self._localeCache = nil
     if self.Dictionaries then
         for locale, dict in pairs(self.Dictionaries) do
             if type(dict) == "table" then
@@ -199,6 +200,8 @@ function Spellcheck:UnloadAllDictionaries(purgeNow)
 end
 
 function Spellcheck:ApplyState(enabled, locale)
+    -- Config/lifecycle changes can alter the resolved locale.
+    self._localeCache = nil
     if enabled == nil then enabled = self:IsEnabled() end
     if locale == nil then locale = self:GetLocale() end
 
@@ -971,14 +974,9 @@ function Spellcheck:HideSuggestions()
     self.ActiveIndex = 1
     self._lastShownSuggestions = nil
 
-    -- Prune learning data when the suggestion UI closes; deferred so it
-    -- runs after the frame has hidden.
-    if self.YAS and self.YAS.Prune then
-        C_Timer.After(0, function()
-            self.YAS:Prune("freq", self.YAS:GetFreqCap())
-            self.YAS:Prune("bias", self.YAS:GetBiasCap())
-        end)
-    end
+    -- No prune here: learning tables are pruned lazily at insert time by
+    -- the record paths' capacity gates. A hide-time prune ran on every
+    -- word transition while typing and dominated Yapper's self time.
 end
 
 function Spellcheck:ApplySuggestion(index)
