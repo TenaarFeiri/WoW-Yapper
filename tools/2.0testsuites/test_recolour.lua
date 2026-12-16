@@ -304,6 +304,120 @@ Recolour:Apply(eb7)
 check("Invalidate forces rescan (unwraps learned words)", eb7:GetText() == canonical)
 
 -- ===========================================================================
+-- Test 8: per-widget canonical snapshot cache
+-- ===========================================================================
+print("\nTest 8: canonical snapshot cache")
+
+-- Count strips and cursor walks without changing their behaviour.
+local strips, walks = 0, 0
+local realStrip = YapperTable.Utils.StripDisplayEscapes
+YapperTable.Utils.StripDisplayEscapes = function(self, text)
+    strips = strips + 1
+    return realStrip(self, text)
+end
+local realWalk = Recolour.CanonicalCursorFromText
+Recolour.CanonicalCursorFromText = function(text, pos)
+    walks = walks + 1
+    return realWalk(text, pos)
+end
+
+local function resetCounters() strips, walks = 0, 0 end
+
+do
+    -- Display layout: "I " (1-2), "|cffff0000" (3-12), "coloured" (13-20),
+    -- "|r" (21-22), " text here" (23-32). Canonical positions skip the
+    -- |c...|r pair; a cursor landing inside it clamps to the escape start.
+    local box = makeBox("I |cffff0000coloured|r text here", 15)
+
+    -- First read strips; repeats with unchanged text must not.
+    resetCounters()
+    local t1 = Recolour.CanonicalText(box)
+    check("first read strips once", strips == 1 and t1 == "I coloured text here")
+    for _ = 1, 5 do Recolour.CanonicalText(box) end
+    check("repeated reads hit the snapshot (no re-strip)", strips == 1)
+    check("snapshot preserves _yapperLastCanonical",
+        box._yapperLastCanonical == "I coloured text here")
+
+    -- Cursor: first walk computes; repeats with same raw+pos must not.
+    resetCounters()
+    local c1 = Recolour.CanonicalCursor(box)
+    check("first cursor read walks once", walks == 1 and c1 == 5)
+    for _ = 1, 5 do Recolour.CanonicalCursor(box) end
+    check("repeated cursor reads hit the snapshot (no re-walk)", walks == 1)
+
+    -- Interleaved text reads after a cursor read stay snapshot-hits.
+    resetCounters()
+    Recolour.CanonicalText(box)
+    check("text read after cursor read still hits (aspects independent)",
+        strips == 0)
+
+    -- Moving the cursor invalidates only the cursor aspect.
+    box._cursor = 20
+    resetCounters()
+    local c2 = Recolour.CanonicalCursor(box)
+    check("cursor move re-walks", walks == 1 and c2 == 10)
+    Recolour.CanonicalText(box)
+    check("cursor move does not re-strip", strips == 0)
+
+    -- A cursor landing inside the escape clamps (unchanged behaviour).
+    box._cursor = 5
+    check("cursor inside escape clamps to escape start",
+        Recolour.CanonicalCursor(box) == 2)
+
+    -- Changing the text invalidates both aspects.
+    box:SetText("I |cffff0000coloured|r words here now")
+    box._cursor = 25
+    resetCounters()
+    local t2 = Recolour.CanonicalText(box)
+    local c3 = Recolour.CanonicalCursor(box)
+    check("text change re-strips and re-walks",
+        strips == 1 and walks == 1 and t2 == "I coloured words here now"
+            and c3 == 13)
+
+    -- CanonicalTextAndCursor shares the same snapshot.
+    resetCounters()
+    local at1, ac1 = Recolour.CanonicalTextAndCursor(box)
+    check("TextAndCursor hits both aspects after warm-up",
+        strips == 0 and walks == 0 and at1 == "I coloured words here now"
+            and ac1 == 13)
+    box._cursor = 27
+    local at2, ac2 = Recolour.CanonicalTextAndCursor(box)
+    check("TextAndCursor re-walks on cursor move only",
+        strips == 0 and walks == 1 and ac2 == 15)
+
+    -- Separate widgets never share a snapshot.
+    local other = makeBox("I |cffff0000coloured|r words here now", 25)
+    resetCounters()
+    Recolour.CanonicalText(other)
+    check("a second widget strips independently", strips == 1)
+end
+
+-- Secret fallback semantics are unchanged: an inaccessible secret returns
+-- the last canonical, and the snapshot never serves past the gate.
+do
+    local box = makeBox("plain words", 5)
+    Recolour.CanonicalText(box)
+    local lastCanonical = box._yapperLastCanonical
+
+    local realIsSecret, realCanAccess = _G.issecretvalue, _G.canaccessvalue
+    _G.issecretvalue = function() return true end
+    _G.canaccessvalue = function() return false end
+
+    check("inaccessible secret falls back to last canonical",
+        Recolour.CanonicalText(box) == lastCanonical)
+
+    -- An accessible secret proceeds through the pipeline (same as before).
+    _G.canaccessvalue = function() return true end
+    check("accessible secret still reads through",
+        Recolour.CanonicalText(box) == "plain words")
+
+    _G.issecretvalue, _G.canaccessvalue = realIsSecret, realCanAccess
+end
+
+YapperTable.Utils.StripDisplayEscapes = realStrip
+Recolour.CanonicalCursorFromText = realWalk
+
+-- ===========================================================================
 -- Results
 -- ===========================================================================
 print("\n" .. string.rep("-", 50))

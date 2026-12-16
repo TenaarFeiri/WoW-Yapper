@@ -1,6 +1,14 @@
 -- Mock Globals
 _G.YapperDB = {}
 _G.time = os.time
+-- RecordUsage schedules the background consolidation job via C_Timer.After;
+-- a no-op keeps the job manually-driven (tests 8e/8f set _consolidating and
+-- drive YAS:_ConsolidationStep directly).
+_G.C_Timer = {
+    NewTimer = function() return { Cancel = function() end } end,
+    NewTicker = function() return { Cancel = function() end } end,
+    After = function() end,
+}
 
 local YapperName, YapperTable = "Yapper", {
     Utils = {
@@ -93,8 +101,20 @@ assert_eq(db.total, 100, "Reached capacity")
 
 YAS:RecordUsage("extra", "enUS")
 print("  Total after 'extra':", db.total)
-assert_eq(db.total <= 100, true, "Stayed at or below capacity (pruned)")
+-- The record path no longer prunes inline (a full-table sort there spiked
+-- the send frame ~11 ms at cap); the write schedules the background
+-- consolidation job, whose bigram phase sweeps both caps to ~90%.
+assert_eq(db.total, 101, "Overshoot allowed inline (prune deferred)")
 assert_eq(db.freq["extra"] ~= nil, true, "Newly added word exists")
+assert_eq(YAS._consolidating ~= nil, true, "Consolidation scheduled by the write")
+
+-- Drive the job (the harness's C_Timer.After is a no-op). Eviction among
+-- the tied-score entries is tie-order-dependent, so only the bound is
+-- asserted here.
+while YAS:_ConsolidationStep() do end
+YAS._consolidating = nil
+print("  Total after consolidation:", db.total)
+assert_eq(db.total <= 90, true, "Consolidation bounded the table to ~90% of cap")
 
 -- 5. RecordIgnored (Auto-Learn Path)
 print("\n5. RecordIgnored (Manual Word Typing):")

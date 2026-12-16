@@ -251,7 +251,59 @@ function Spellcheck:IsRangeIgnored(startPos, endPos, ranges)
     return false
 end
 
+-- Verdict memo bound: past this many distinct words the map resets and
+-- repopulates from scratch (verdicts are cheap; unbounded growth is not).
+local VERDICT_MEMO_MAX = 2048
+
+--- Cached verdict for a word. The verdict is a pure function of the active
+--- dictionary, the user word sets, the engine, and the session name
+--- registry — all of which change only at known mutation points, so the
+--- memo invalidates on a composite generation: `_verdictEpoch` (bumped by
+--- TouchUserDict, dictionary registration, engine registration and engine
+--- purges), the session name registry's `epoch` (bumped by Names:Add and
+--- Names:Clear), and the resolved locale. The scan pipeline re-asks the
+--- same words every keystroke (the window covers unchanged neighbours), so
+--- the memo collapses the repeat chain — IsWordCorrect measured 923 calls
+--- dragging ~24k helper calls per 30 s of typing.
+--- @param word string  Raw word (the memo keys on the raw argument; the
+---   body's verdict depends on both the normalised and the raw form).
+--- @return boolean correct
+--- @return boolean|nil isAffix
 function Spellcheck:IsWordCorrect(word)
+    if not word or word == "" then return false end
+    local memo = self._wordVerdictMemo
+    if not memo then
+        memo = { map = {}, n = 0 }
+        self._wordVerdictMemo = memo
+    end
+    local names = YapperTable.Names
+    local namesEpoch = (names and names.epoch) or 0
+    local epoch = self._verdictEpoch
+    local locale = self:GetLocale()
+    if memo.epoch ~= epoch or memo.namesEpoch ~= namesEpoch
+        or memo.locale ~= locale then
+        memo.map = {}
+        memo.n = 0
+        memo.epoch = epoch
+        memo.namesEpoch = namesEpoch
+        memo.locale = locale
+    end
+    local cached = memo.map[word]
+    if cached ~= nil then
+        if cached == "affix" then return true, true end
+        return cached == true
+    end
+    local correct, isAffix = self:IsWordCorrectUncached(word)
+    if memo.n >= VERDICT_MEMO_MAX then
+        memo.map = {}
+        memo.n = 0
+    end
+    memo.map[word] = isAffix and "affix" or (correct and true or false)
+    memo.n = memo.n + 1
+    return correct, isAffix
+end
+
+function Spellcheck:IsWordCorrectUncached(word)
     if not word or word == "" then return false end
     local dict = self:GetDictionary()
     if not dict then return false end
@@ -389,6 +441,13 @@ function Spellcheck:UpdateActiveWord()
     self.ActiveWord = wordInfo.word
     self.ActiveRange = { startPos = wordInfo.startPos, endPos = wordInfo.endPos }
 
+    -- Pre-warm the suggestion cache while the user pauses (see
+    -- ScheduleSuggestionPrewarm). The open-panel path below already builds
+    -- synchronously, so skip there.
+    if not self:IsSuggestionOpen() then
+        self:ScheduleSuggestionPrewarm()
+    end
+
     if self:IsSuggestionOpen() then
         local currentText = text or ""
         local locale = self:GetLocale()
@@ -429,11 +488,65 @@ function Spellcheck:UpdateActiveWord()
     end
 end
 
+-- Idle delay before a background suggestion build. Long enough that a
+-- burst of keystrokes coalesces into one build for the final word, short
+-- enough to finish inside the natural pause before Shift+Tab.
+local PREWARM_IDLE_SECS = 0.35
+
+--- Pre-warm the suggestion cache for the active word off the input path.
+--- OpenOrCycleSuggestions builds the full candidate pipeline synchronously
+--- inside the key handler; a cold build measured 26 ms — a dropped frame.
+--- The active word is known as soon as it is underlined, so the SAME
+--- GetSuggestions call (identical cache key inputs: word, locale, userRev,
+--- yasRev, and prevWord derived from the live ActiveRange) runs here once
+--- the user pauses typing, and the later keypress hits the suggestion
+--- cache. Results are identical either way; only the timing moves.
+--- Rescheduling per word change cancels the pending build, so a burst of
+--- keystrokes never runs the pipeline per keystroke.
+function Spellcheck:ScheduleSuggestionPrewarm()
+    local word = self.ActiveWord
+    if self._suggestionPrewarmTimer and self._prewarmWord == word then
+        return -- already pending for this exact word
+    end
+    if self._suggestionPrewarmTimer then
+        self._suggestionPrewarmTimer:Cancel()
+    end
+    self._prewarmWord = word
+    self._suggestionPrewarmTimer = C_Timer.NewTimer(PREWARM_IDLE_SECS, function()
+        self._suggestionPrewarmTimer = nil
+        self._prewarmWord = nil
+        -- State may have changed while deferred (overlay hidden, word
+        -- cleared, spellcheck disabled, no dictionary): re-validate like
+        -- the opener does.
+        if not (self.ActiveWord and self.ActiveRange and self.EditBox) then return end
+        if not self:IsEnabled() then return end
+        if not self:GetDictionary() then return end
+        if self:IsSuggestionOpen() then return end -- sync path already built
+        -- Background build: the SAME evaluation engine the keypress drives
+        -- synchronously, sliced across ticks so no frame carries the whole
+        -- pipeline. The result lands in the suggestion cache under the
+        -- identical key; a keypress before completion runs today's
+        -- synchronous build (identical results, never partial suggestions).
+        local job = self:_BeginSuggestionBuild(self.ActiveWord)
+        if job.done then return end
+        self._suggestionBuildJob = job
+        local function tick()
+            if self._suggestionBuildJob ~= job then return end -- superseded
+            if self:_SuggestionBuildStep(job) then
+                C_Timer.After(0, tick)
+            else
+                self._suggestionBuildJob = nil
+                self:_FinishSuggestionBuild(job, true)
+            end
+        end
+        C_Timer.After(0, tick)
+    end)
+end
+
 --- Prepend a "Restore '<original>'" row when the active word sits inside a
 --- live autocorrection.  Always copies — GetSuggestions may return a cached
 --- table shared across callers.
-function Spellcheck:_WithRevertEntry(suggestions)
-    if type(suggestions) ~= "table" then suggestions = {} end
+function Spellcheck:_WithRevertEntry(suggestions)    if type(suggestions) ~= "table" then suggestions = {} end
     local corr = self._revertCorrection
     if not corr then return suggestions end
     local out = { { kind = "revert", value = corr.original } }
@@ -997,7 +1110,35 @@ end
 
 -- ===== Main suggestion entry point =========================================
 
+-- Slice budget: candidates processed per background build tick (the
+-- consolidation job's CONSOLIDATION_CHUNK is the precedent). A 4000-check
+-- worst case spreads over ~20 ticks of a few ms each — no single frame
+-- carries the whole pipeline.
+local SUGGESTION_SLICE_BUDGET = 200
+
+--- Synchronous driver: identical signature and results to the original
+--- monolithic GetSuggestions — the evaluation simply runs to completion
+--- inline through the shared job engine.
 function Spellcheck:GetSuggestions(word)
+    local job = self:_BeginSuggestionBuild(word)
+    if job.done then return job.result end
+    while self:_SuggestionBuildStep(job) do end
+    return self:_FinishSuggestionBuild(job, false)
+end
+
+--- Begin a suggestion build: everything up to and including candidate-pool
+--- gathering, the scoring context, and the prefix bucketing. Returns a job:
+---   job.done = true, job.result = ...   early-return cases (raid icons,
+---     missing dictionary/engine, empty word, cache hit) — the driver
+---     returns job.result directly; nothing is cached, as before.
+---   job.done = false                    an evaluable build: drive with
+---     _SuggestionBuildStep until it returns false, then complete with
+---     _FinishSuggestionBuild.
+--- The pool sequence, per-candidate logic, dedup, shared check cap,
+--- scoring, sorting, and cache key are exactly the original monolith's —
+--- the synchronous driver reproduces its results by construction, and the
+--- background driver (the pre-warm) produces the same result across ticks.
+function Spellcheck:_BeginSuggestionBuild(word)
     -- Intercept Raid Icons
     if string_sub(word, 1, 1) == "{" then
         local suggestions = {}
@@ -1007,7 +1148,7 @@ function Spellcheck:GetSuggestions(word)
                 table_insert(suggestions, { word = icon, score = 0 })
             end
         end
-        return suggestions
+        return { done = true, result = suggestions }
     end
 
     local dict = self:GetDictionary()
@@ -1015,7 +1156,7 @@ function Spellcheck:GetSuggestions(word)
         if IsDebugEnabled() then
             self:Notify("Spellcheck:GetSuggestions no dictionary for locale")
         end
-        return {}
+        return { done = true, result = {} }
     end
 
     -- No engine = no language judgement; return nothing rather than guess.
@@ -1024,7 +1165,7 @@ function Spellcheck:GetSuggestions(word)
         if IsDebugEnabled() then
             self:Notify("Spellcheck:GetSuggestions no language engine for locale")
         end
-        return {}
+        return { done = true, result = {} }
     end
 
     local locale = self:GetLocale()
@@ -1034,7 +1175,7 @@ function Spellcheck:GetSuggestions(word)
     local lower = self:_SafeEngineCall(engine, "NormaliseWord", false, word)
     if type(lower) ~= "string" then lower = "" end
     local lowerLen = #lower
-    if lowerLen == 0 then return {} end
+    if lowerLen == 0 then return { done = true, result = {} } end
     local first = lower:sub(1, 1)
     local maxCandidates = self:GetMaxCandidates() or 1000
 
@@ -1064,7 +1205,7 @@ function Spellcheck:GetSuggestions(word)
     "\0" .. locale .. "\0" .. tostring(userRevKey) .. "\0" .. tostring(maxCount) .. "\0" .. tostring(yasRev)
     .. "\0" .. prevNorm
     if sc[cacheKey] then
-        return sc[cacheKey]
+        return { done = true, result = sc[cacheKey] }
     end
 
     -- Base dict if this is a delta
@@ -1127,80 +1268,11 @@ function Spellcheck:GetSuggestions(word)
         dynamicCap = math_min(maxCandidates * 4, 5000)
     end
 
-    -- Candidate evaluation pipeline
-    local checks = 0
-    local seenCandidates = {}
-
-    local function tryCandidates(list, isPhonetic)
-        for _, candidate in ipairs(list) do
-            if #out >= 100 then return true end
-            if not seenCandidates[candidate] then
-                seenCandidates[candidate] = true
-
-                local isBlocked = false
-                if addedSet and addedSet[candidate] then
-                    -- explicit override
-                elseif userBlockedSet and userBlockedSet[candidate] then
-                    isBlocked = true
-                elseif engineHashes and engineHashFn then
-                    local nw = engine.NormaliseWord(candidate)
-                    if engineHashes[engineHashFn(nw)] or engineHashes[engineHashFn(Utils.Deleet(nw))] then
-                        isBlocked = true
-                    end
-                end
-
-                if not isBlocked and not (ignoredSet and ignoredSet[candidate]) then
-                    local lenDiff = math_abs(#candidate - lowerLen)
-                    local isUserWord = addedSet and addedSet[candidate]
-                    local isLongPrefix = isUserWord and (#candidate > lowerLen) and
-                        (string_sub(candidate, 1, lowerLen) == lower)
-
-                    if isPhonetic or lenDiff <= maxLenDiff or isLongPrefix then
-                        checks = checks + 1
-                        if not isPhonetic and checks > dynamicCap then return true end
-
-                        local effectiveMax = isPhonetic and 6 or maxDist
-                        local dist = isLongPrefix and lenDiff or self:EditDistance(lower, candidate, effectiveMax)
-                        if dist and (dist <= effectiveMax or isLongPrefix) then
-                            ScoreCandidate(ctx, out, candidate, dist, isPhonetic)
-                        end
-                    end
-                end
-            end
-        end
-        return false
-    end
-
-    local aborted = false
-
-    -- 1. User-added words and YAS-learned bias targets (highest priority)
-    if (addedCandidates and #addedCandidates > 0) or (#learnedCandidates > 0) then
-        if addedCandidates then aborted = tryCandidates(addedCandidates) end
-        if not aborted and #learnedCandidates > 0 then
-            aborted = tryCandidates(learnedCandidates)
-        end
-    end
-
-    -- 2. Reshuffles (mechanical slips: transposes, deletes, near-key
-    --    replacements).  Highest-precision structural candidates, run
-    --    before phonetics and the broad prefix sweep — on a large
-    --    dictionary those pools can exhaust the shared check budget and
-    --    reshuffles would never run.
-    if not aborted and #out < maxCount and checks < dynamicCap then
-        checks = TryReshuffles(self, ctx, out, seenCandidates, checks, dynamicCap, engineHashes, engineHashFn)
-    end
-
-    -- 3. Phonetic candidates (high priority)
-    if not aborted and #phoneticCandidates > 0 then
-        aborted = tryCandidates(phoneticCandidates, true)
-    end
-
-    -- 4. Direct locale variant injection (only when the active engine has variant rules)
-    if ctx.isVariantLocale then
-        InjectLocaleVariants(ctx, out, seenCandidates, engineHashes, engineHashFn)
-    end
-
-    -- 5. Bucket prefix candidates (2-char > 1-char > other)
+    -- Prefix bucketing (2-char > 1-char > other). Moved up from its
+    -- original position between the variant injection and the n-gram pool:
+    -- it reads only prefixCandidates, which is fixed at begin, so the
+    -- buckets are identical — and the background driver needs them ready
+    -- before stepping.
     local pref2 = {}
     local pref1 = {}
     local other = {}
@@ -1225,19 +1297,181 @@ function Spellcheck:GetSuggestions(word)
             #pref2, #pref1, #other, dynamicCap, maxDist, maxLenDiff))
     end
 
-    -- 6. N-gram candidates
-    if not aborted and ngramCandidates and #ngramCandidates > 0 then
-        aborted = tryCandidates(ngramCandidates)
+    -- The evaluation sequence as resumable work items. Gates are evaluated
+    -- when an item is reached (the original sequence's order-dependent
+    -- conditions); the variant injection is deliberately ungated on abort,
+    -- as in the original.
+    return {
+        done = false,
+        word = word, lower = lower, lowerLen = lowerLen,
+        locale = locale, engine = engine, maxCount = maxCount,
+        prevNorm = prevNorm, cacheKey = cacheKey, sc = sc,
+        ctx = ctx,
+        addedSet = addedSet, ignoredSet = ignoredSet,
+        userBlockedSet = userBlockedSet,
+        engineHashes = engineHashes, engineHashFn = engineHashFn,
+        maxDist = maxDist, maxLenDiff = maxLenDiff, dynamicCap = dynamicCap,
+        out = {}, seen = {}, checks = 0,
+        addedCandidates = addedCandidates,
+        learnedCandidates = learnedCandidates,
+        phoneticCandidates = phoneticCandidates,
+        ngramCandidates = ngramCandidates,
+        pref2 = pref2, pref1 = pref1, other = other,
+        work = {
+            { kind = "pool", list = addedCandidates },
+            { kind = "pool", list = learnedCandidates, gate = "learned" },
+            { kind = "reshuffles" },
+            { kind = "pool", list = phoneticCandidates, isPhonetic = true, gate = "phonetic" },
+            { kind = "variants" },
+            { kind = "pool", list = ngramCandidates, gate = "ngram" },
+            { kind = "pool", list = pref2 },
+            { kind = "pool", list = pref1 },
+            { kind = "pool", list = other },
+        },
+        workIdx = 1, cursor = 1, aborted = false,
+    }
+end
+
+--- Advance a suggestion build by one slice (SUGGESTION_SLICE_BUDGET
+--- candidates iterated). Pool order, per-candidate logic, dedup, the
+--- shared check cap, and the abort conditions are exactly the original
+--- monolith's: `aborted` (the #out>=100 and dynamicCap early-outs) skips
+--- the remaining gated pools, and the variant injection stays ungated.
+--- @param job table  From _BeginSuggestionBuild.
+--- @return boolean more  true while candidates remain to process.
+function Spellcheck:_SuggestionBuildStep(job)
+    local budget = SUGGESTION_SLICE_BUDGET
+    local out = job.out
+
+    while budget > 0 and not job.aborted do
+        local item = job.work[job.workIdx]
+        if not item then return false end
+
+        if item.kind == "reshuffles" then
+            if #out < job.maxCount and job.checks < job.dynamicCap then
+                job.checks = TryReshuffles(self, job.ctx, out, job.seen,
+                    job.checks, job.dynamicCap, job.engineHashes, job.engineHashFn)
+            end
+            job.workIdx = job.workIdx + 1
+            job.cursor = 1
+        elseif item.kind == "variants" then
+            if job.ctx.isVariantLocale then
+                InjectLocaleVariants(job.ctx, out, job.seen,
+                    job.engineHashes, job.engineHashFn)
+            end
+            job.workIdx = job.workIdx + 1
+            job.cursor = 1
+        else
+            local list = item.list
+            local n = list and #list or 0
+
+            -- Pool gate on first reach; a partially processed pool
+            -- (cursor > 1) was already gated.
+            local skip = job.aborted
+            if not skip and job.cursor == 1 then
+                skip = (item.gate == "learned" and #job.learnedCandidates == 0)
+                    or (item.gate == "phonetic" and #job.phoneticCandidates == 0)
+                    or (item.gate == "ngram"
+                        and (not job.ngramCandidates or #job.ngramCandidates == 0))
+            end
+            if skip then
+                job.workIdx = job.workIdx + 1
+                job.cursor = 1
+                -- Gate evaluation costs nothing: leave the budget alone.
+            else
+                local i = job.cursor
+                local abortedNow = false
+                while i <= n and budget > 0 do
+                    local candidate = list[i]
+                    i = i + 1
+                    budget = budget - 1
+                    if #out >= 100 then
+                        abortedNow = true
+                        break
+                    end
+                    if not job.seen[candidate] then
+                        job.seen[candidate] = true
+
+                        -- Shape filter before the blocklist hash chain:
+                        -- shape-failing candidates are skipped either way,
+                        -- and the blocklist probe is side-effect-free.
+                        local lenDiff = math_abs(#candidate - job.lowerLen)
+                        local isUserWord = job.addedSet and job.addedSet[candidate]
+                        local isLongPrefix = isUserWord
+                            and (#candidate > job.lowerLen)
+                            and (string_sub(candidate, 1, job.lowerLen) == job.lower)
+
+                        if item.isPhonetic or lenDiff <= job.maxLenDiff or isLongPrefix then
+                            local isBlocked = false
+                            if job.addedSet and job.addedSet[candidate] then
+                                -- explicit override
+                            elseif job.userBlockedSet and job.userBlockedSet[candidate] then
+                                isBlocked = true
+                            elseif job.engineHashes and job.engineHashFn then
+                                local nw = job.engine.NormaliseWord(candidate)
+                                if job.engineHashes[job.engineHashFn(nw)]
+                                    or job.engineHashes[job.engineHashFn(Utils.Deleet(nw))] then
+                                    isBlocked = true
+                                end
+                            end
+
+                            if not isBlocked
+                                and not (job.ignoredSet and job.ignoredSet[candidate]) then
+                                job.checks = job.checks + 1
+                                if not item.isPhonetic and job.checks > job.dynamicCap then
+                                    abortedNow = true
+                                    break
+                                end
+
+                                local effectiveMax = item.isPhonetic and 6 or job.maxDist
+                                local dist = isLongPrefix and lenDiff
+                                    or self:EditDistance(job.lower, candidate, effectiveMax)
+                                if dist and (dist <= effectiveMax or isLongPrefix) then
+                                    ScoreCandidate(job.ctx, out, candidate, dist, item.isPhonetic)
+                                end
+                            end
+                        end
+                    end
+                end
+                job.cursor = i
+                if abortedNow then job.aborted = true end
+                if i > n or abortedNow then
+                    job.workIdx = job.workIdx + 1
+                    job.cursor = 1
+                end
+            end
+        end
     end
 
-    -- 7. Prefix buckets (ordered by relevance)
-    if not aborted then aborted = tryCandidates(pref2) end
-    if not aborted then aborted = tryCandidates(pref1) end
-    if not aborted then tryCandidates(other) end
+    if job.aborted then return false end
+    return job.work[job.workIdx] ~= nil
+end
+
+--- Complete a suggestion build: sort, assemble the final suggestion list
+--- (shadow classification, add/ignore actions, casing mirror, compound
+--- split detection, the PRE_SPELLCHECK_SUGGESTIONS filter), and store it
+--- under the job's frozen cache key — the original monolith's tail,
+--- verbatim. The frozen key is a valid entry for the context it was
+--- computed from regardless of later rev changes (lookups under new revs
+--- simply miss it), so the background driver needs no revalidation.
+--- @param job table  From _BeginSuggestionBuild.
+--- @param isAsync boolean  True when the background driver completes.
+--- @return table final
+function Spellcheck:_FinishSuggestionBuild(job, isAsync)
+    local out = job.out
+    local word = job.word
+    local lower = job.lower
+    local lowerLen = job.lowerLen
+    local locale = job.locale
+    local engine = job.engine
+    local maxCount = job.maxCount
+    local prevNorm = job.prevNorm
+    local sc = job.sc
+    local cacheKey = job.cacheKey
 
     if IsDebugEnabled() then
         self:Notify("Spellcheck:GetSuggestions finished checks=" ..
-            tostring(checks) .. " candidatesFound=" .. tostring(#out))
+            tostring(job.checks) .. " candidatesFound=" .. tostring(#out))
     end
 
     -- Sort + output

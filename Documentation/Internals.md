@@ -54,7 +54,7 @@ Loaded at startup; used by most modules.
   - `Utils:GetChatParent() → Frame` ([`../Src/Utils.lua#L56`](../Src/Utils.lua#L56))
   - `Utils:MakeFullscreenAware(frame) → nil` ([`../Src/Utils.lua#L65`](../Src/Utils.lua#L65))
   - `Utils:IsChatLockdown() → boolean` ([`../Src/Utils.lua#L86`](../Src/Utils.lua#L86))
-  - `Utils:IsSecret(value) → boolean` ([`../Src/Utils.lua#L187`](../Src/Utils.lua#L187))
+  - `Utils:IsSecret(value) → boolean` ([`../Src/Utils.lua#L245`](../Src/Utils.lua#L245))
 
 ## Error
 
@@ -197,13 +197,13 @@ Safety model is fail-closed:
   - `_dirtySweepScheduled: boolean` a dirty-source sweep timer is queued.
   - `_spellcheckAvailable: boolean|nil` last observed spellcheck enablement, used to react only to effective transitions.
 - Methods:
-  - `Names:Add(raw) → nil`: Store a raw name after spellcheck/secret/combat/restriction gates; strips BattleTag discrims and normalises via `Utils:NormaliseCharName` (Forever `Firstname-Lastname`/`Firstname Lastname` → `firstname lastname`, each part indexed). Rejects oversized inputs (>128 raw / >64 normalised bytes) and strings with no letter-ish byte, bounding stored-key size and keeping punctuation/digit junk out of the ring. ([`../Src/Names.lua#L140`](../Src/Names.lua#L140))
-  - `Names:IsName(token) → boolean`: True when a token is a known player name, case-insensitive. ([`../Src/Names.lua#L182`](../Src/Names.lua#L182))
-  - `Names:FindByPrefix(lowerPrefix) → string|nil`: First stored name extending the prefix; autocomplete tier source. ([`../Src/Names.lua#L190`](../Src/Names.lua#L190))
-  - `Names:Clear() → nil`: Purge the registry. ([`../Src/Names.lua#L204`](../Src/Names.lua#L204))
-  - `Names:OnSpellcheckConfigChanged() → nil`: Live-follow effective `Spellcheck.Enabled` transitions: disabling purges names and cancels pending/dirty harvest state, while enabling requests a guarded full sweep. Called by `Spellcheck:OnConfigChanged`, which also covers effective changes from profile inheritance. ([`../Src/Names.lua#L217`](../Src/Names.lua#L217))
-  - `Names:SweepRoster() → nil`: Harvest self/group/friends/guild/Battle.net rosters; no-ops while spellcheck is disabled and defers while unsafe. Event handlers normally sweep only their dirty source rather than calling this full sweep. ([`../Src/Names.lua#L385`](../Src/Names.lua#L385))
-  - `Names:Init() → nil`: Register chat-sender, source-scoped roster, indexed-Battle.net, regen-flush, and restriction-transition handlers, then sweep when spellcheck is enabled. Idempotent — all registrations are keyed `handlerId "Names"`, so re-calling it (e.g. `OverrideYapper` re-enable after `UnregisterAll`) restores handlers rather than duplicating them. ([`../Src/Names.lua#L427`](../Src/Names.lua#L427))
+  - `Names:Add(raw) → nil`: Store a raw name after spellcheck/secret/combat/restriction gates; strips BattleTag discrims and normalises via `Utils:NormaliseCharName` (Forever `Firstname-Lastname`/`Firstname Lastname` → `firstname lastname`, each part indexed). Rejects oversized inputs (>128 raw / >64 normalised bytes) and strings with no letter-ish byte, bounding stored-key size and keeping punctuation/digit junk out of the ring. ([`../Src/Names.lua#L145`](../Src/Names.lua#L145))
+  - `Names:IsName(token) → boolean`: True when a token is a known player name, case-insensitive. ([`../Src/Names.lua#L187`](../Src/Names.lua#L187))
+  - `Names:FindByPrefix(lowerPrefix) → string|nil`: First stored name extending the prefix; autocomplete tier source. ([`../Src/Names.lua#L195`](../Src/Names.lua#L195))
+  - `Names:Clear() → nil`: Purge the registry. ([`../Src/Names.lua#L209`](../Src/Names.lua#L209))
+  - `Names:OnSpellcheckConfigChanged() → nil`: Live-follow effective `Spellcheck.Enabled` transitions: disabling purges names and cancels pending/dirty harvest state, while enabling requests a guarded full sweep. Called by `Spellcheck:OnConfigChanged`, which also covers effective changes from profile inheritance. ([`../Src/Names.lua#L224`](../Src/Names.lua#L224))
+  - `Names:SweepRoster() → nil`: Harvest self/group/friends/guild/Battle.net rosters; no-ops while spellcheck is disabled and defers while unsafe. Event handlers normally sweep only their dirty source rather than calling this full sweep. ([`../Src/Names.lua#L392`](../Src/Names.lua#L392))
+  - `Names:Init() → nil`: Register chat-sender, source-scoped roster, indexed-Battle.net, regen-flush, and restriction-transition handlers, then sweep when spellcheck is enabled. Idempotent — all registrations are keyed `handlerId "Names"`, so re-calling it (e.g. `OverrideYapper` re-enable after `UnregisterAll`) restores handlers rather than duplicating them. ([`../Src/Names.lua#L434`](../Src/Names.lua#L434))
 
 ## Spellcheck
 
@@ -223,14 +223,14 @@ Initialised on `ADDON_LOADED` (`Spellcheck:Init`) and rebound to overlay lifecyc
   - Edit-distance buffers: `_ed_prev`, `_ed_cur`, `_ed_prev_prev` *private by convention; do not rely on* ([`../Src/Spellcheck.lua#L73-L75`](../Src/Spellcheck.lua#L73-L75)).
   - Tunable constants/helpers: `_SCORE_WEIGHTS`, `_MAX_SUGGESTION_ROWS`, `_RAID_ICONS`, `_DICT_CHUNK_SIZE` *private by convention; do not rely on* ([`../Src/Spellcheck.lua`](../Src/Spellcheck.lua)).
 - Methods:
-  - `Spellcheck:ResolveLocale() → string`: Resolve the active spellcheck locale — the configured locale via `EnsureLocale`, else the region/client default with fallback while the preferred dictionary is unavailable (LOD delay). Internal memo-miss body behind `GetLocale`; lifecycle events that can change the answer (`ApplyState`, `RegisterDictionary`, `_PurgeEngine`, `UnloadAllDictionaries`) clear the memo. ([`../Src/Spellcheck.lua#L816`](../Src/Spellcheck.lua#L816))
-  - `Spellcheck:GetNgramTopCandidates() → number`: Return the clamped NgramTopCandidates config value (1-5000, default 500). ([`../Src/Spellcheck.lua#L1192`](../Src/Spellcheck.lua#L1192))
-  - `Spellcheck:GetNgramMaxPosting() → number`: Return the clamped NgramMaxPosting config value (1-5000, default 500). ([`../Src/Spellcheck.lua#L1187`](../Src/Spellcheck.lua#L1187))
-  - `Spellcheck:GetNgramN() → number`: Return the clamped NgramN config value (2-4, default 2). ([`../Src/Spellcheck.lua#L1182`](../Src/Spellcheck.lua#L1182))
-  - `Spellcheck:GetUserDictWordCap() → number`: Returns the maximum number of words in `AddedWords` before oldest entries are FIFO-evicted. Configurable via `UserDictWordCap`; default 2000, min 50, max 10000. ([`../Src/Spellcheck.lua#L1202`](../Src/Spellcheck.lua#L1202))
-  - `Spellcheck:IsWordBlocked(word, locale, ignoreManual) → boolean`: Convenience function for checking a single word (e.g., during YAS learning). ([`../Src/Spellcheck.lua#L1056`](../Src/Spellcheck.lua#L1056))
-  - `Spellcheck:GetBlockData(locale) → table|nil addedSet`: Returns the data needed to check if a word is blocked at runtime. ([`../Src/Spellcheck.lua#L1037`](../Src/Spellcheck.lua#L1037))
-  - `Spellcheck:EvictRandomMeta() → nil`: No description provided. ([`../Src/Spellcheck.lua#L906`](../Src/Spellcheck.lua#L906))
+  - `Spellcheck:ResolveLocale() → string`: Resolve the active spellcheck locale — the configured locale via `EnsureLocale`, else the region/client default with fallback while the preferred dictionary is unavailable (LOD delay). Internal memo-miss body behind `GetLocale`; lifecycle events that can change the answer (`ApplyState`, `RegisterDictionary`, `_PurgeEngine`, `UnloadAllDictionaries`) clear the memo. ([`../Src/Spellcheck.lua#L821`](../Src/Spellcheck.lua#L821))
+  - `Spellcheck:GetNgramTopCandidates() → number`: Return the clamped NgramTopCandidates config value (1-5000, default 500). ([`../Src/Spellcheck.lua#L1227`](../Src/Spellcheck.lua#L1227))
+  - `Spellcheck:GetNgramMaxPosting() → number`: Return the clamped NgramMaxPosting config value (1-5000, default 500). ([`../Src/Spellcheck.lua#L1222`](../Src/Spellcheck.lua#L1222))
+  - `Spellcheck:GetNgramN() → number`: Return the clamped NgramN config value (2-4, default 2). ([`../Src/Spellcheck.lua#L1217`](../Src/Spellcheck.lua#L1217))
+  - `Spellcheck:GetUserDictWordCap() → number`: Returns the maximum number of words in `AddedWords` before oldest entries are FIFO-evicted. Configurable via `UserDictWordCap`; default 2000, min 50, max 10000. ([`../Src/Spellcheck.lua#L1237`](../Src/Spellcheck.lua#L1237))
+  - `Spellcheck:IsWordBlocked(word, locale, ignoreManual) → boolean`: Convenience function for checking a single word (e.g., during YAS learning). ([`../Src/Spellcheck.lua#L1091`](../Src/Spellcheck.lua#L1091))
+  - `Spellcheck:GetBlockData(locale) → table|nil addedSet`: Returns the data needed to check if a word is blocked at runtime. ([`../Src/Spellcheck.lua#L1072`](../Src/Spellcheck.lua#L1072))
+  - `Spellcheck:EvictRandomMeta() → nil`: No description provided. ([`../Src/Spellcheck.lua#L911`](../Src/Spellcheck.lua#L911))
   - `Spellcheck:Init() → nil` ([`../Src/Spellcheck.lua#L210`](../Src/Spellcheck.lua#L210))
   - `Spellcheck:_RegisterLanguageEngine(familyId, engine, owner) → boolean` ([`../Src/Spellcheck.lua`](../Src/Spellcheck.lua)) — **Contract**: strict whitelist + type checks + runtime probes (see `Documentation/Dictionaries.md`); required fields include `NormaliseWord`, `NormaliseVowels`, `GetPhoneticHash`, `HashWord`, `BlockedHashes`, `WordBytes`, `WordStartBytes`. Owner-locks the family to the registering addon. Returns `false` and prints a chat error on any violation.
   - `Spellcheck:_ValidateEngineContract(familyId, engine) → boolean, string|nil` — the contract checker used at registration.
@@ -241,29 +241,29 @@ Initialised on `ADDON_LOADED` (`Spellcheck:Init`) and rebound to overlay lifecyc
   - `Spellcheck:GetActiveEngine() → table|nil` ([`../Src/Spellcheck.lua`](../Src/Spellcheck.lua)) — engine of the active locale; **nil** when none is registered (no silent fallback).
   - `Spellcheck:GetEngine(familyId) → table|nil` ([`../Src/Spellcheck.lua`](../Src/Spellcheck.lua))
   - Engine delegates (dot-call): `Spellcheck.NormaliseWord`, `Spellcheck.NormaliseVowels`, `Spellcheck.GetPhoneticHash`, `Spellcheck.IsWordByte`, `Spellcheck.IsWordStartByte` — dispatch to the active engine, neutral fallback only when no engine is loaded.
-  - `Spellcheck:GetConfig() → table` ([`../Src/Spellcheck.lua#L795`](../Src/Spellcheck.lua#L795))
-  - `Spellcheck:IsEnabled() → boolean` ([`../Src/Spellcheck.lua#L799`](../Src/Spellcheck.lua#L799))
-  - `Spellcheck:GetLocale() → string` ([`../Src/Spellcheck.lua#L804`](../Src/Spellcheck.lua#L804))
-  - `Spellcheck:GetFallbackLocale() → string` ([`../Src/Spellcheck.lua#L844`](../Src/Spellcheck.lua#L844))
-  - `Spellcheck:GetDictionary() → table|nil` ([`../Src/Spellcheck.lua#L852`](../Src/Spellcheck.lua#L852))
-  - `Spellcheck:GetMeta(dict, word) → table|nil` ([`../Src/Spellcheck.lua#L868`](../Src/Spellcheck.lua#L868))
+  - `Spellcheck:GetConfig() → table` ([`../Src/Spellcheck.lua#L800`](../Src/Spellcheck.lua#L800))
+  - `Spellcheck:IsEnabled() → boolean` ([`../Src/Spellcheck.lua#L804`](../Src/Spellcheck.lua#L804))
+  - `Spellcheck:GetLocale() → string` ([`../Src/Spellcheck.lua#L809`](../Src/Spellcheck.lua#L809))
+  - `Spellcheck:GetFallbackLocale() → string` ([`../Src/Spellcheck.lua#L849`](../Src/Spellcheck.lua#L849))
+  - `Spellcheck:GetDictionary() → table|nil` ([`../Src/Spellcheck.lua#L857`](../Src/Spellcheck.lua#L857))
+  - `Spellcheck:GetMeta(dict, word) → table|nil` ([`../Src/Spellcheck.lua#L873`](../Src/Spellcheck.lua#L873))
 
-  - `Spellcheck:GetUserDictStore() → table` ([`../Src/Spellcheck.lua#L944`](../Src/Spellcheck.lua#L944))
-  - `Spellcheck:GetUserDict(locale) → table` ([`../Src/Spellcheck.lua#L967`](../Src/Spellcheck.lua#L967))
-  - `Spellcheck:TouchUserDict(dict) → nil` ([`../Src/Spellcheck.lua#L993`](../Src/Spellcheck.lua#L993))
-  - `Spellcheck:BuildWordSet(list) → table` ([`../Src/Spellcheck.lua#L1002`](../Src/Spellcheck.lua#L1002))
-  - `Spellcheck:GetUserSets(locale) → table, table` ([`../Src/Spellcheck.lua#L1017`](../Src/Spellcheck.lua#L1017))
-  - `Spellcheck:AddUserWord(locale, word) → nil` ([`../Src/Spellcheck.lua#L1073`](../Src/Spellcheck.lua#L1073)) — adds `word` to `AddedWords`; FIFO-evicts the oldest entry when the list exceeds `GetUserDictWordCap()`. An explicit add also lifts any YAS `rejected` re-learn block (`YAS:ClearReject`).
-  - `Spellcheck:IgnoreWord(locale, word) → nil` ([`../Src/Spellcheck.lua#L1107`](../Src/Spellcheck.lua#L1107))
-  - `Spellcheck:RemoveUserWord(locale, word) → nil` ([`../Src/Spellcheck.lua#L1133`](../Src/Spellcheck.lua#L1133)) — removes `word` from `AddedWords` (normalised match, all duplicates); used by the learned-word toast's Unlearn action.
-  - `Spellcheck:ClearSuggestionCache() → nil` ([`../Src/Spellcheck.lua#L1152`](../Src/Spellcheck.lua#L1152))
-  - Accessors: `GetMaxSuggestions` [`../Src/Spellcheck.lua#L1157`](../Src/Spellcheck.lua#L1157)
-  - Accessors: `GetMaxCandidates` [`../Src/Spellcheck.lua#L1162`](../Src/Spellcheck.lua#L1162)
-  - Accessors: `GetSuggestionCacheSize` [`../Src/Spellcheck.lua#L1167`](../Src/Spellcheck.lua#L1167)
-  - Accessors: `GetReshuffleAttempts` [`../Src/Spellcheck.lua#L1172`](../Src/Spellcheck.lua#L1172)
-  - Accessors: `GetMaxWrongLetters` [`../Src/Spellcheck.lua#L1177`](../Src/Spellcheck.lua#L1177)
-  - Accessors: `GetMinWordLength` [`../Src/Spellcheck.lua#L1197`](../Src/Spellcheck.lua#L1197)
-  - Accessors: `GetMisspellingColour` [`../Src/Spellcheck.lua#L1209`](../Src/Spellcheck.lua#L1209)
+  - `Spellcheck:GetUserDictStore() → table` ([`../Src/Spellcheck.lua#L949`](../Src/Spellcheck.lua#L949))
+  - `Spellcheck:GetUserDict(locale) → table` ([`../Src/Spellcheck.lua#L987`](../Src/Spellcheck.lua#L987))
+  - `Spellcheck:TouchUserDict(dict) → nil` ([`../Src/Spellcheck.lua#L1025`](../Src/Spellcheck.lua#L1025))
+  - `Spellcheck:BuildWordSet(list) → table` ([`../Src/Spellcheck.lua#L1037`](../Src/Spellcheck.lua#L1037))
+  - `Spellcheck:GetUserSets(locale) → table, table` ([`../Src/Spellcheck.lua#L1052`](../Src/Spellcheck.lua#L1052))
+  - `Spellcheck:AddUserWord(locale, word) → nil` ([`../Src/Spellcheck.lua#L1108`](../Src/Spellcheck.lua#L1108)) — adds `word` to `AddedWords`; FIFO-evicts the oldest entry when the list exceeds `GetUserDictWordCap()`. An explicit add also lifts any YAS `rejected` re-learn block (`YAS:ClearReject`).
+  - `Spellcheck:IgnoreWord(locale, word) → nil` ([`../Src/Spellcheck.lua#L1142`](../Src/Spellcheck.lua#L1142))
+  - `Spellcheck:RemoveUserWord(locale, word) → nil` ([`../Src/Spellcheck.lua#L1168`](../Src/Spellcheck.lua#L1168)) — removes `word` from `AddedWords` (normalised match, all duplicates); used by the learned-word toast's Unlearn action.
+  - `Spellcheck:ClearSuggestionCache() → nil` ([`../Src/Spellcheck.lua#L1187`](../Src/Spellcheck.lua#L1187))
+  - Accessors: `GetMaxSuggestions` [`../Src/Spellcheck.lua#L1192`](../Src/Spellcheck.lua#L1192)
+  - Accessors: `GetMaxCandidates` [`../Src/Spellcheck.lua#L1197`](../Src/Spellcheck.lua#L1197)
+  - Accessors: `GetSuggestionCacheSize` [`../Src/Spellcheck.lua#L1202`](../Src/Spellcheck.lua#L1202)
+  - Accessors: `GetReshuffleAttempts` [`../Src/Spellcheck.lua#L1207`](../Src/Spellcheck.lua#L1207)
+  - Accessors: `GetMaxWrongLetters` [`../Src/Spellcheck.lua#L1212`](../Src/Spellcheck.lua#L1212)
+  - Accessors: `GetMinWordLength` [`../Src/Spellcheck.lua#L1232`](../Src/Spellcheck.lua#L1232)
+  - Accessors: `GetMisspellingColour` [`../Src/Spellcheck.lua#L1244`](../Src/Spellcheck.lua#L1244)
   - Accessors: `GetKeyboardLayout` ([`../Src/Spellcheck.lua`](../Src/Spellcheck.lua)) — resolves against the active engine's `KBLayouts`/`DefaultLayout`; nil without an engine.
   - Accessors: `GetKeyboardLayoutNames` ([`../Src/Spellcheck.lua`](../Src/Spellcheck.lua)) — sorted layout names offered by the active engine.
   - Accessors: `_GetKBDistFromLayouts` ([`../Src/Spellcheck.lua`](../Src/Spellcheck.lua)) — builds/caches a distance table from an engine's `KBLayouts`; nil when the layout is unknown.
@@ -278,17 +278,17 @@ Used lazily by `GetDictionary`, locale switches, and LOD registration.
 - Methods:
   - `Spellcheck:LoadDictionary(locale) → nil` ([`../Src/Spellcheck/Dictionary.lua#L32`](../Src/Spellcheck/Dictionary.lua#L32))
   - `Spellcheck:RegisterDictionary(locale, data, owner) → nil` ([`../Src/Spellcheck/Dictionary.lua`](../Src/Spellcheck/Dictionary.lua)) — **Contract**: rejects dictionaries that don't resolve to a `languageFamily` with a registered, contract-valid engine (no implicit `"en"` default); indexes words through the family's engine normalisers. `owner` is the registering addon name used for the engine owner-lock.
-  - `Spellcheck:_OnDictRegistrationComplete(locale) → nil` ([`../Src/Spellcheck/Dictionary.lua#L412`](../Src/Spellcheck/Dictionary.lua#L412))
-  - `Spellcheck:GetAvailableLocales() → string[]` ([`../Src/Spellcheck/Dictionary.lua#L449`](../Src/Spellcheck/Dictionary.lua#L449))
-  - `Spellcheck:GetLocaleAddon(locale) → string|nil` ([`../Src/Spellcheck/Dictionary.lua#L458`](../Src/Spellcheck/Dictionary.lua#L458))
-  - `Spellcheck:HasLocaleAddon(locale) → boolean` ([`../Src/Spellcheck/Dictionary.lua#L463`](../Src/Spellcheck/Dictionary.lua#L463))
-  - `Spellcheck:HasAnyDictionary() → boolean` ([`../Src/Spellcheck/Dictionary.lua#L485`](../Src/Spellcheck/Dictionary.lua#L485))
-  - `Spellcheck:IsLocaleAvailable(locale) → boolean` ([`../Src/Spellcheck/Dictionary.lua#L497`](../Src/Spellcheck/Dictionary.lua#L497))
-  - `Spellcheck:CanLoadLocale(locale) → boolean` ([`../Src/Spellcheck/Dictionary.lua#L511`](../Src/Spellcheck/Dictionary.lua#L511))
-  - `Spellcheck:Notify(msg) → nil` ([`../Src/Spellcheck/Dictionary.lua#L525`](../Src/Spellcheck/Dictionary.lua#L525))
-  - `Spellcheck:EnsureLocale(locale) → boolean` ([`../Src/Spellcheck/Dictionary.lua#L529`](../Src/Spellcheck/Dictionary.lua#L529))
-  - `Spellcheck:ScheduleLocaleRefresh(locale) → nil` ([`../Src/Spellcheck/Dictionary.lua#L602`](../Src/Spellcheck/Dictionary.lua#L602))
-  - `dict:Contains(word: string) → boolean` ([`../Src/Spellcheck/Dictionary.lua#L240`](../Src/Spellcheck/Dictionary.lua#L240)) — returns true if the word (normalised) exists in the dictionary, its base, or the user's personal dictionary.
+  - `Spellcheck:_OnDictRegistrationComplete(locale) → nil` ([`../Src/Spellcheck/Dictionary.lua#L414`](../Src/Spellcheck/Dictionary.lua#L414))
+  - `Spellcheck:GetAvailableLocales() → string[]` ([`../Src/Spellcheck/Dictionary.lua#L451`](../Src/Spellcheck/Dictionary.lua#L451))
+  - `Spellcheck:GetLocaleAddon(locale) → string|nil` ([`../Src/Spellcheck/Dictionary.lua#L460`](../Src/Spellcheck/Dictionary.lua#L460))
+  - `Spellcheck:HasLocaleAddon(locale) → boolean` ([`../Src/Spellcheck/Dictionary.lua#L465`](../Src/Spellcheck/Dictionary.lua#L465))
+  - `Spellcheck:HasAnyDictionary() → boolean` ([`../Src/Spellcheck/Dictionary.lua#L487`](../Src/Spellcheck/Dictionary.lua#L487))
+  - `Spellcheck:IsLocaleAvailable(locale) → boolean` ([`../Src/Spellcheck/Dictionary.lua#L499`](../Src/Spellcheck/Dictionary.lua#L499))
+  - `Spellcheck:CanLoadLocale(locale) → boolean` ([`../Src/Spellcheck/Dictionary.lua#L513`](../Src/Spellcheck/Dictionary.lua#L513))
+  - `Spellcheck:Notify(msg) → nil` ([`../Src/Spellcheck/Dictionary.lua#L527`](../Src/Spellcheck/Dictionary.lua#L527))
+  - `Spellcheck:EnsureLocale(locale) → boolean` ([`../Src/Spellcheck/Dictionary.lua#L531`](../Src/Spellcheck/Dictionary.lua#L531))
+  - `Spellcheck:ScheduleLocaleRefresh(locale) → nil` ([`../Src/Spellcheck/Dictionary.lua#L604`](../Src/Spellcheck/Dictionary.lua#L604))
+  - `dict:Contains(word: string) → boolean` ([`../Src/Spellcheck/Dictionary.lua#L242`](../Src/Spellcheck/Dictionary.lua#L242)) — returns true if the word (normalised) exists in the dictionary, its base, or the user's personal dictionary.
 - Side effects:
   - Schedules `C_Timer.After(0, ...)` chunk processing and refresh tickers.
 
@@ -304,13 +304,17 @@ Runs during suggestion/recolour rebuild.
   - `ClassifyBoundary` [`../Src/Spellcheck/Engine.lua#L157`](../Src/Spellcheck/Engine.lua#L157) — boundary classification for a byte in canonical text; consults the engine's optional `ClassifyBoundary` override, then falls back to the core default (space/newline commit; `.,!?;:` and a parity-closing `"` close; an opening `"` opens). Drives autocorrect commits and autocomplete snap-back.
   - `GetIgnoredRanges` [`../Src/Spellcheck/Engine.lua#L182`](../Src/Spellcheck/Engine.lua#L182)
   - `IsRangeIgnored` [`../Src/Spellcheck/Engine.lua#L245`](../Src/Spellcheck/Engine.lua#L245)
-  - `IsWordCorrect` [`../Src/Spellcheck/Engine.lua#L254`](../Src/Spellcheck/Engine.lua#L254)
-  - `ResolveImplicitTrace` [`../Src/Spellcheck/Engine.lua#L300`](../Src/Spellcheck/Engine.lua#L300)
-  - `UpdateActiveWord` [`../Src/Spellcheck/Engine.lua#L341`](../Src/Spellcheck/Engine.lua#L341)
-  - `GetWordAtCursor` [`../Src/Spellcheck/Engine.lua#L444`](../Src/Spellcheck/Engine.lua#L444)
-  - `GetSuggestions` [`../Src/Spellcheck/Engine.lua#L1000`](../Src/Spellcheck/Engine.lua#L1000) — YAS-learned bias targets are injected as priority candidates, but only after clearing `IsWordCorrect`: targets are stored `Clean()`ed (punctuation stripped), so a learned "i'm" resurfaces as "im" and non-dictionary corrections can linger in `db.bias`; emitting them would suggest words that still flag once applied. The bias pair still boosts the real dictionary candidate via `GetBonus`.
-  - `EditDistance` [`../Src/Spellcheck/Engine.lua#L1357`](../Src/Spellcheck/Engine.lua#L1357)
-  - `FormatSuggestionLabel` [`../Src/Spellcheck/Engine.lua#L1428`](../Src/Spellcheck/Engine.lua#L1428)
+  - `IsWordCorrect` [`../Src/Spellcheck/Engine.lua#L272`](../Src/Spellcheck/Engine.lua#L272) — memoised verdict wrapper over `IsWordCorrectUncached`; the scan pipeline re-asks the same words every keystroke, so repeats are served from a bounded per-session map (2048 entries, reset past the cap). Invalidates on a composite generation: `_verdictEpoch` (bumped by `TouchUserDict`, dictionary registration, engine registration and `_PurgeEngine`), the session name registry's `Names.epoch` (bumped by `Names:Add`/`Names:Clear`), and the resolved locale. Verdicts, including the affix `(true, true)` pair, are identical to the uncached body.
+  - `ResolveImplicitTrace` [`../Src/Spellcheck/Engine.lua#L352`](../Src/Spellcheck/Engine.lua#L352)
+  - `UpdateActiveWord` [`../Src/Spellcheck/Engine.lua#L393`](../Src/Spellcheck/Engine.lua#L393)
+  - `ScheduleSuggestionPrewarm` [`../Src/Spellcheck/Engine.lua#L506`](../Src/Spellcheck/Engine.lua#L506) — idle-debounced (0.35 s) background build of `GetSuggestions(ActiveWord)` off the input path: the cold candidate pipeline measured 26 ms inside the Shift+Tab key handler (a dropped frame). Called from `UpdateActiveWord` for a misspelled active word while the panel is closed; rescheduling per word change cancels the pending build so a burst of keystrokes never runs the pipeline per keystroke. Fire-time re-validates (word cleared, disabled, no dictionary, panel opened) exactly like the opener, and the build populates the identical suggestion-cache key the keypress will hit — results are unchanged, only the timing moves.
+  - `GetWordAtCursor` [`../Src/Spellcheck/Engine.lua#L540`](../Src/Spellcheck/Engine.lua#L540)
+  - `GetSuggestions` [`../Src/Spellcheck/Engine.lua#L1122`](../Src/Spellcheck/Engine.lua#L1122) — synchronous driver over the shared job engine: `_BeginSuggestionBuild` → `_SuggestionBuildStep` to completion → `_FinishSuggestionBuild`, producing byte-identical results to the original monolith. YAS-learned bias targets are injected as priority candidates, but only after clearing `IsWordCorrect`: targets are stored `Clean()`ed (punctuation stripped), so a learned "i'm" resurfaces as "im" and non-dictionary corrections can linger in `db.bias`; emitting them would suggest words that still flag once applied. The bias pair still boosts the real dictionary candidate via `GetBonus`.
+  - `_BeginSuggestionBuild(word) → job` [`../Src/Spellcheck/Engine.lua#L1141`](../Src/Spellcheck/Engine.lua#L1141) — everything up to and including candidate-pool gathering, the scoring context, and the prefix bucketing (moved up from its original mid-sequence position: it reads only `prefixCandidates`, fixed at begin). Early-return cases (raid icons, missing dictionary/engine, empty word, cache hit) come back as `job.done = true, job.result = ...` with nothing cached, exactly as before; otherwise the job carries the pools, scoring context, sets, hashes, caps, and the resumable work list.
+  - `_SuggestionBuildStep(job) → boolean` [`../Src/Spellcheck/Engine.lua#L1342`](../Src/Spellcheck/Engine.lua#L1342) — processes one slice (`SUGGESTION_SLICE_BUDGET = 200` candidates iterated) across the pool sequence: added → learned → reshuffles → phonetic → variant injection (deliberately ungated on abort, as in the original) → n-gram → pref2/pref1/other. Pool gates are evaluated when a pool is first reached; the `#out >= 100` and `dynamicCap` aborts set `job.aborted` and skip the remaining gated pools. Returns true while candidates remain.
+  - `_FinishSuggestionBuild(job, isAsync) → final` [`../Src/Spellcheck/Engine.lua#L1460`](../Src/Spellcheck/Engine.lua#L1460) — the original tail verbatim: sort, shadow classification, add/ignore actions, casing mirror, compound split detection, the `PRE_SPELLCHECK_SUGGESTIONS` filter, and the cache store under the job's frozen key. The frozen key is a valid entry for the context it was computed from regardless of later rev changes (lookups under new revs simply miss it), so the background driver needs no revalidation.
+  - `EditDistance` [`../Src/Spellcheck/Engine.lua#L1453`](../Src/Spellcheck/Engine.lua#L1453)
+  - `FormatSuggestionLabel` [`../Src/Spellcheck/Engine.lua#L1524`](../Src/Spellcheck/Engine.lua#L1524)
 - Filters run:
   - `PRE_SPELLCHECK` via `API:RunFilter`.
 
@@ -371,17 +375,17 @@ Runs during `Rebuild` (same debounce cadence the old underline refresh used).
   (escape-free) text and canonical byte offsets; escapes exist only at rest
   inside the widget and `Recolour:Apply` is their sole writer.
 - Methods:
-  - `CanonicalText` [`../Src/Spellcheck/Recolour.lua#L60`](../Src/Spellcheck/Recolour.lua#L60)
-  - `CanonicalCursorFromText` [`../Src/Spellcheck/Recolour.lua#L95`](../Src/Spellcheck/Recolour.lua#L95)
-  - `CanonicalCursor` [`../Src/Spellcheck/Recolour.lua#L168`](../Src/Spellcheck/Recolour.lua#L168)
-  - `CanonicalTextAndCursor` [`../Src/Spellcheck/Recolour.lua#L180`](../Src/Spellcheck/Recolour.lua#L180)
-  - `ResolveColour` [`../Src/Spellcheck/Recolour.lua#L202`](../Src/Spellcheck/Recolour.lua#L202) — seam for future visibility adaptation; currently returns the configured `Spellcheck.MisspellingColour` verbatim.
-  - `ColourPrefix` [`../Src/Spellcheck/Recolour.lua#L213`](../Src/Spellcheck/Recolour.lua#L213)
-  - `BuildDisplayText` [`../Src/Spellcheck/Recolour.lua#L234`](../Src/Spellcheck/Recolour.lua#L234)
-  - `ToDisplayCursor` [`../Src/Spellcheck/Recolour.lua#L266`](../Src/Spellcheck/Recolour.lua#L266)
-  - `Apply` [`../Src/Spellcheck/Recolour.lua#L368`](../Src/Spellcheck/Recolour.lua#L368) — diff-before-SetText is the recursion loop-breaker and caret-stability guarantee.
-  - `Clear` [`../Src/Spellcheck/Recolour.lua#L410`](../Src/Spellcheck/Recolour.lua#L410)
-  - `Invalidate` [`../Src/Spellcheck/Recolour.lua#L430`](../Src/Spellcheck/Recolour.lua#L430)
+  - `CanonicalText` [`../Src/Spellcheck/Recolour.lua#L80`](../Src/Spellcheck/Recolour.lua#L80)
+  - `CanonicalCursorFromText` [`../Src/Spellcheck/Recolour.lua#L132`](../Src/Spellcheck/Recolour.lua#L132)
+  - `CanonicalCursor` [`../Src/Spellcheck/Recolour.lua#L205`](../Src/Spellcheck/Recolour.lua#L205)
+  - `CanonicalTextAndCursor` [`../Src/Spellcheck/Recolour.lua#L230`](../Src/Spellcheck/Recolour.lua#L230)
+  - `ResolveColour` [`../Src/Spellcheck/Recolour.lua#L272`](../Src/Spellcheck/Recolour.lua#L272) — seam for future visibility adaptation; currently returns the configured `Spellcheck.MisspellingColour` verbatim.
+  - `ColourPrefix` [`../Src/Spellcheck/Recolour.lua#L283`](../Src/Spellcheck/Recolour.lua#L283)
+  - `BuildDisplayText` [`../Src/Spellcheck/Recolour.lua#L304`](../Src/Spellcheck/Recolour.lua#L304)
+  - `ToDisplayCursor` [`../Src/Spellcheck/Recolour.lua#L336`](../Src/Spellcheck/Recolour.lua#L336)
+  - `Apply` [`../Src/Spellcheck/Recolour.lua#L438`](../Src/Spellcheck/Recolour.lua#L438) — diff-before-SetText is the recursion loop-breaker and caret-stability guarantee.
+  - `Clear` [`../Src/Spellcheck/Recolour.lua#L480`](../Src/Spellcheck/Recolour.lua#L480)
+  - `Invalidate` [`../Src/Spellcheck/Recolour.lua#L500`](../Src/Spellcheck/Recolour.lua#L500)
 - Invariants:
   - Outgoing text is stripped at `Chat:SendPosts` entry and at Blizzard
     handoff writes; drafts/history are always stored canonical.
@@ -412,9 +416,9 @@ Initialised from `Spellcheck:Init` when present.
 - Methods:
   - `YAS:GetAutoCap() → number`: Returns the maximum number of entries tracked in the `auto` table before low-scoring ones are pruned. Configurable via `YASAutoCap`; default 500, min 50, max 5000. ([`../Src/Spellcheck/Adaptive.lua#L169`](../Src/Spellcheck/Adaptive.lua#L169))
   - `YAS:GetNegBiasCap() → number`: Returns the maximum number of `negBias` rejection-pair entries before low-scoring ones are pruned. Configurable via `YASNegBiasCap`; default 500, min 100, max 10000. ([`../Src/Spellcheck/Adaptive.lua#L162`](../Src/Spellcheck/Adaptive.lua#L162))
-  - `YAS:Export() → nil`: Export current learned data for a locale as a text block. ([`../Src/Spellcheck/Adaptive.lua#L2129`](../Src/Spellcheck/Adaptive.lua#L2129))
-  - `YAS:GetBiasTargets() → nil`: Returns a list of candidate words that have been learned as corrections for the given typo. ([`../Src/Spellcheck/Adaptive.lua#L1369`](../Src/Spellcheck/Adaptive.lua#L1369))
-  - `YAS:EnsureFreqSorted() → nil`: Ensures the frequency-sorted index is up-to-date, rebuilding if dirty. ([`../Src/Spellcheck/Adaptive.lua#L519`](../Src/Spellcheck/Adaptive.lua#L519))
+  - `YAS:Export() → nil`: Export current learned data for a locale as a text block. ([`../Src/Spellcheck/Adaptive.lua#L2152`](../Src/Spellcheck/Adaptive.lua#L2152))
+  - `YAS:GetBiasTargets() → nil`: Returns a list of candidate words that have been learned as corrections for the given typo. ([`../Src/Spellcheck/Adaptive.lua#L1389`](../Src/Spellcheck/Adaptive.lua#L1389))
+  - `YAS:EnsureFreqSorted() → nil`: Ensures the frequency-sorted index is up-to-date, rebuilding if dirty. ([`../Src/Spellcheck/Adaptive.lua#L532`](../Src/Spellcheck/Adaptive.lua#L532))
   - `IsEnabled() → boolean`: Returns true if YAS is enabled in the configuration. ([`../Src/Spellcheck/Adaptive.lua#L132`](../Src/Spellcheck/Adaptive.lua#L132))
   - `YAS:GetFreqCap()` ([`../Src/Spellcheck/Adaptive.lua#L122`](../Src/Spellcheck/Adaptive.lua#L122))
   - `YAS:GetBiasCap()` ([`../Src/Spellcheck/Adaptive.lua#L129`](../Src/Spellcheck/Adaptive.lua#L129))
@@ -422,7 +426,7 @@ Initialised from `Spellcheck:Init` when present.
   - `YAS:GetIntentCap() → number` ([`../Src/Spellcheck/Adaptive.lua#L176`](../Src/Spellcheck/Adaptive.lua#L176)) — cap on `intent` records; configurable via `YASIntentCap`, default 1000, min 100, max 10000.
   - `YAS:GetBigramCap() → number` ([`../Src/Spellcheck/Adaptive.lua#L184`](../Src/Spellcheck/Adaptive.lua#L184)) — cap on bigram transitions; configurable via `YASBigramCap`, default 2000, min 200, max 20000.
   - `YAS:RecordExposure(word, locale)` ([`../Src/Spellcheck/Adaptive.lua#L699`](../Src/Spellcheck/Adaptive.lua#L699)) — session-only exposure credit: the suggestion popup is visible for this token now. Consumed by the next `RecordIgnored` for the same token; stale entries (>30s or >200 tracked) are dropped opportunistically.
-  - `YAS:GetIntent(word, locale) → "ACCIDENT"|"WAIVER"|"INTENTIONAL"|nil` ([`../Src/Spellcheck/Adaptive.lua#L909`](../Src/Spellcheck/Adaptive.lua#L909)) — classify a token. Order: pin → any correction evidence (ACCIDENT) → ≥3 consistent unchanged sends (INTENTIONAL) → seen-and-sent-unchanged (WAIVER) → unclassified.
+  - `YAS:GetIntent(word, locale) → "ACCIDENT"|"WAIVER"|"INTENTIONAL"|nil` ([`../Src/Spellcheck/Adaptive.lua#L929`](../Src/Spellcheck/Adaptive.lua#L929)) — classify a token. Order: pin → any correction evidence (ACCIDENT) → ≥3 consistent unchanged sends (INTENTIONAL) → seen-and-sent-unchanged (WAIVER) → unclassified.
   - `YAS:PinIntent(word, class, locale)` ([`../Src/Spellcheck/Adaptive.lua#L734`](../Src/Spellcheck/Adaptive.lua#L734)) — permanent intent pin from explicit user actions.
   - `YAS:PruneBigrams(limit, locale)` ([`../Src/Spellcheck/Adaptive.lua#L1258`](../Src/Spellcheck/Adaptive.lua#L1258)) — evicts lowest-scored transitions to ~90% of the cap; empty buckets are dropped.
   - `YAS:StartConsolidation(locale)` / `YAS:_ConsolidationStep()` ([`../Src/Spellcheck/Adaptive.lua#L1305`](../Src/Spellcheck/Adaptive.lua#L1305)) — chunked background maintenance (≤200 entries/tick): halves cold counts (30d+), evicts stale unclassified intent (60d+), prunes bigrams/confusion pairs to cap. `C_Timer`-driven in-game; `_ConsolidationStep` is directly callable for deterministic tests.
@@ -598,7 +602,7 @@ Bound by `SetupOverlayScripts` when overlay is created.
 - Description: Input handlers for Enter/Tab/history/channel switching.
 - Methods:
   - `SetupOverlayScripts` ([`../Src/EditBox/Handlers.lua#L44`](../Src/EditBox/Handlers.lua#L44)).
-  - `ResetLockdownIdleTimer` ([`../Src/EditBox/Handlers.lua#L1233`](../Src/EditBox/Handlers.lua#L1233)).
+  - `ResetLockdownIdleTimer` ([`../Src/EditBox/Handlers.lua#L1261`](../Src/EditBox/Handlers.lua#L1261)).
 - Callbacks fired:
   - `EDITBOX_CHANNEL_CHANGED` (via downstream hooks).
 
@@ -616,9 +620,9 @@ Show/hide lifecycle and overlay management.
 - Description: Show(), Hide(), HandoffToBlizzard(), ApplyConfigToLiveOverlay().
 - File: [`../Src/Hooks/ShowHide.lua`](../Src/Hooks/ShowHide.lua)
 - Methods:
-  - `EditBox:RecordFallbackSend(editBox) → nil`: Record a message sent through Blizzard's native editbox during lockdown, bypass, or handoff fallback into persistent history. ([`../Src/Hooks/ShowHide.lua#L1135`](../Src/Hooks/ShowHide.lua#L1135))
-  - `EditBox:RetargetOpenWhisper(target, blizzBox, chatType) → boolean`: Retarget the already-open overlay onto an external transient whisper; supports character names and numeric Battle.net account IDs. ([`../Src/Hooks/ShowHide.lua#L1086`](../Src/Hooks/ShowHide.lua#L1086))
-  - `EditBox:IsNativeChatEditBox(eb) → boolean`: True only for Blizzard's native ChatFrameN editboxes (never our overlay). ([`../Src/Hooks/ShowHide.lua#L1073`](../Src/Hooks/ShowHide.lua#L1073))
+  - `EditBox:RecordFallbackSend(editBox) → nil`: Record a message sent through Blizzard's native editbox during lockdown, bypass, or handoff fallback into persistent history. ([`../Src/Hooks/ShowHide.lua#L1144`](../Src/Hooks/ShowHide.lua#L1144))
+  - `EditBox:RetargetOpenWhisper(target, blizzBox, chatType) → boolean`: Retarget the already-open overlay onto an external transient whisper; supports character names and numeric Battle.net account IDs. ([`../Src/Hooks/ShowHide.lua#L1095`](../Src/Hooks/ShowHide.lua#L1095))
+  - `EditBox:IsNativeChatEditBox(eb) → boolean`: True only for Blizzard's native ChatFrameN editboxes (never our overlay). ([`../Src/Hooks/ShowHide.lua#L1082`](../Src/Hooks/ShowHide.lua#L1082))
   - `EditBox:Show(origEditBox)` - Present overlay in place of Blizzard editbox.
   - `EditBox:Hide(isHandoff)` - Close overlay, save state.
   - `EditBox:HandoffToBlizzard(silent?, bypassOpen?, isMultiline?)` - Lockdown handoff.
@@ -753,15 +757,18 @@ Passive rule modules loaded from `Src/Policies/` and invoked by owner modules.
 
 - Description: Policy objects expose decision methods but do not perform startup work or register runtime hooks.
 - Modules:
-  - `LockdownPolicy:IsChatLockdown() → boolean`: Returns true when chat messaging lockdown is active. ([`../Src/Policies/LockdownPolicy.lua#L88`](../Src/Policies/LockdownPolicy.lua#L88))
-  - `LockdownPolicy:IsCombatLockdown() → boolean`: Returns true when protected-frame combat lockdown is active. ([`../Src/Policies/LockdownPolicy.lua#L100`](../Src/Policies/LockdownPolicy.lua#L100))
-  - `LockdownPolicy:IsChatOrCombatLockdown() → boolean`: Returns true when either chat or combat lockdown is active. ([`../Src/Policies/LockdownPolicy.lua#L105`](../Src/Policies/LockdownPolicy.lua#L105))
-  - `LockdownPolicy:IsProtectedSlashCommand(command) → boolean`: Returns true when a slash command token (e.g. "/m") resolves to an action insecure code cannot run during combat lockdown — secure registry commands via `IsSecureCmd` plus curated non-secure commands that call protected APIs. ([`../Src/Policies/LockdownPolicy.lua#L177`](../Src/Policies/LockdownPolicy.lua#L177))
-  - `LockdownPolicy:IsAlwaysForbiddenSlashCommand(command) → boolean`: Returns true for targeting and focus slash commands whose protected Blizzard handlers must never be dispatched through Yapper's tainted forwarding path. ([`../Src/Policies/LockdownPolicy.lua#L194`](../Src/Policies/LockdownPolicy.lua#L194))
-  - `LockdownPolicy:IsEmulatedSlashCommand(command) → boolean`: Returns true for slash commands (e.g. "/join") Yapper emulates locally instead of forwarding through Blizzard's `SendText` dispatch, because the Blizzard handler would write tainted values into persistent chat-frame state (`channelList`) that re-taints later chat-event dispatches. ([`../Src/Policies/LockdownPolicy.lua#L206`](../Src/Policies/LockdownPolicy.lua#L206))
+  - `LockdownPolicy:IsChatLockdown() → boolean`: Returns true when chat messaging lockdown is active. ([`../Src/Policies/LockdownPolicy.lua#L117`](../Src/Policies/LockdownPolicy.lua#L117))
+  - `LockdownPolicy:IsChatMessagingLockdown() → boolean`: Authoritative send-time verdict: returns true only when `C_ChatInfo.InChatMessagingLockdown()` reads true right now. Draft and handoff decisions verify this directly instead of trusting the broader regime probes, whose memoised/event-driven state can transiently disagree with the live condition; live read by contract, never memoised. ([`../Src/Policies/LockdownPolicy.lua#L135`](../Src/Policies/LockdownPolicy.lua#L135))
+  - `LockdownPolicy:DescribeLockdown() → string`: One-line diagnostic of every signal feeding the lockdown belief — the messaging verdict plus each `Enum.AddOnRestrictionType`'s live state. Consumed by DEBUG-gated decision points (draft gates, keybind dead-key, Show refuse) so a reproduction logs which signal flipped. Live reads throughout; never memoised. ([`../Src/Policies/LockdownPolicy.lua#L145`](../Src/Policies/LockdownPolicy.lua#L145))
+  - `LockdownPolicy:IsCombatLockdown() → boolean`: Returns true when protected-frame combat lockdown is active. ([`../Src/Policies/LockdownPolicy.lua#L162`](../Src/Policies/LockdownPolicy.lua#L162))
+  - `LockdownPolicy:IsChatOrCombatLockdown() → boolean`: Returns true when either chat or combat lockdown is active. ([`../Src/Policies/LockdownPolicy.lua#L167`](../Src/Policies/LockdownPolicy.lua#L167))
+  - `LockdownPolicy:IsProtectedSlashCommand(command) → boolean`: Returns true when a slash command token (e.g. "/m") resolves to an action insecure code cannot run during combat lockdown — secure registry commands via `IsSecureCmd` plus curated non-secure commands that call protected APIs. ([`../Src/Policies/LockdownPolicy.lua#L239`](../Src/Policies/LockdownPolicy.lua#L239))
+  - `LockdownPolicy:IsAlwaysForbiddenSlashCommand(command) → boolean`: Returns true for targeting and focus slash commands whose protected Blizzard handlers must never be dispatched through Yapper's tainted forwarding path. ([`../Src/Policies/LockdownPolicy.lua#L256`](../Src/Policies/LockdownPolicy.lua#L256))
+  - `LockdownPolicy:IsEmulatedSlashCommand(command) → boolean`: Returns true for slash commands (e.g. "/join") Yapper emulates locally instead of forwarding through Blizzard's `SendText` dispatch, because the Blizzard handler would write tainted values into persistent chat-frame state (`channelList`) that re-taints later chat-event dispatches. ([`../Src/Policies/LockdownPolicy.lua#L268`](../Src/Policies/LockdownPolicy.lua#L268))
   - `LockdownPolicy:HasAddOnRestrictionAPI() → boolean`: Returns true when the client exposes the WoW 12.x `C_RestrictedActions` / `Enum.AddOnRestrictionType` surface. ([`../Src/Policies/LockdownPolicy.lua#L23`](../Src/Policies/LockdownPolicy.lua#L23))
   - `LockdownPolicy:IsAddOnRestrictionActive(restrictionType) → boolean`: Returns true when a single `Enum.AddOnRestrictionType` is enforced. ([`../Src/Policies/LockdownPolicy.lua#L34`](../Src/Policies/LockdownPolicy.lua#L34))
-  - `LockdownPolicy:IsAnyAddOnRestrictionActive() → boolean`: Returns true while any addon restriction type is enforced; non-chat restrictions leave messaging usable but poison Blizzard-produced data with secret values, so tainted calls into Blizzard handlers can error on secret comparisons. ([`../Src/Policies/LockdownPolicy.lua#L68`](../Src/Policies/LockdownPolicy.lua#L68))
+  - `LockdownPolicy:IsAnyAddOnRestrictionActive() → boolean`: Returns true while any addon restriction type is enforced; non-chat restrictions leave messaging usable but poison Blizzard-produced data with secret values, so tainted calls into Blizzard handlers can error on secret comparisons. ([`../Src/Policies/LockdownPolicy.lua#L70`](../Src/Policies/LockdownPolicy.lua#L70))
+  - `LockdownPolicy:IsAnyAddOnRestrictionExceptCombatActive() → boolean`: Returns true while any addon restriction type other than Combat is enforced. The 12.x Combat type is active through every plain fight, where chat stays fully usable; handback decisions (keybind suppression, slash-command drafting) gate on this so a fight does not dead-key Yapper. Memoised with the same TTL + `ADDON_RESTRICTION_STATE_CHANGED` invalidation as the broad probe. ([`../Src/Policies/LockdownPolicy.lua#L95`](../Src/Policies/LockdownPolicy.lua#L95))
   - `ChannelPolicy:BuildPersistedLastUsed(...) → table|nil`: Produces the sticky persisted last-used payload while preserving current selection semantics. ([`../Src/Policies/ChannelPolicy.lua#L113`](../Src/Policies/ChannelPolicy.lua#L113))
   - `ChannelPolicy:ResolveOpenSelection(context) → table`: Resolves the open channel selection from the current show/handoff context. ([`../Src/Policies/ChannelPolicy.lua#L195`](../Src/Policies/ChannelPolicy.lua#L195))
   - `ChannelPolicy:IsSendableChatType(chatType) → boolean`: Returns true when a chat type is a valid compose target; excludes Blizzard pseudo-types that leak through attribute caches, frame context, or sticky state (VOICE_TEXT transcription output, PET_BATTLE_COMBAT_LOG). Enforced in `BuildSelection`, `BuildPersistedLastUsed`, and the `Show` safety net. ([`../Src/Policies/ChannelPolicy.lua#L33`](../Src/Policies/ChannelPolicy.lua#L33))
@@ -818,45 +825,45 @@ Initialised by `Chat:Init`; registers many chat confirm events.
   - Queue state: `PendingAckText` [`../Src/Queue.lua#L218`](../Src/Queue.lua#L218)
   - Queue state: `PendingAckEvent` [`../Src/Queue.lua#L219`](../Src/Queue.lua#L219)
   - Queue state: `PendingAckPolicyClass` [`../Src/Queue.lua#L220`](../Src/Queue.lua#L220)
-  - Queue state: `StrictAckMatching` [`../Src/Queue.lua#L221`](../Src/Queue.lua#L221)
+  - Queue state: `StrictAckMatching` [`../Src/Queue.lua#L222`](../Src/Queue.lua#L222)
   - Queue state: `_lastEscTime` [`../Src/Queue.lua#L223`](../Src/Queue.lua#L223)
   - Queue state: `ContinueFrame` [`../Src/Queue.lua#L231`](../Src/Queue.lua#L231)
 - Methods:
-  - `Queue:IsAcceptableAck() → nil`: Check if a received chat event is an acceptable acknowledgement for an expected event. ([`../Src/Queue.lua#L595`](../Src/Queue.lua#L595))
-  - `Init` ([`../Src/Queue.lua#L237`](../Src/Queue.lua#L237))
-  - `Reset` ([`../Src/Queue.lua#L256`](../Src/Queue.lua#L256))
-  - `IsOpenWorld` ([`../Src/Queue.lua#L273`](../Src/Queue.lua#L273))
-  - `IsCommunityChannelEntry` ([`../Src/Queue.lua#L281`](../Src/Queue.lua#L281))
-  - `ClassifyEntry` ([`../Src/Queue.lua#L295`](../Src/Queue.lua#L295))
-  - `GetPolicy` ([`../Src/Queue.lua#L346`](../Src/Queue.lua#L346))
-  - `GetConfirmEventForEntry` ([`../Src/Queue.lua#L361`](../Src/Queue.lua#L361))
-  - `TrackPendingAck` ([`../Src/Queue.lua#L376`](../Src/Queue.lua#L376))
-  - `GetActivePolicySnapshot` ([`../Src/Queue.lua#L384`](../Src/Queue.lua#L384))
-  - `IsActive` ([`../Src/Queue.lua#L399`](../Src/Queue.lua#L399))
-  - `ClearPendingAck` ([`../Src/Queue.lua#L405`](../Src/Queue.lua#L405))
-  - `Enqueue` ([`../Src/Queue.lua#L416`](../Src/Queue.lua#L416))
-  - `Flush` ([`../Src/Queue.lua#L428`](../Src/Queue.lua#L428))
-  - `RequiresHardwareEvent` ([`../Src/Queue.lua#L450`](../Src/Queue.lua#L450))
-  - `SendNext` ([`../Src/Queue.lua#L455`](../Src/Queue.lua#L455))
-  - `BeginEntry` ([`../Src/Queue.lua#L500`](../Src/Queue.lua#L500))
-  - `HandleAck` ([`../Src/Queue.lua#L538`](../Src/Queue.lua#L538))
-  - `AssumeAck` ([`../Src/Queue.lua#L547`](../Src/Queue.lua#L547))
-  - `RawSend` ([`../Src/Queue.lua#L557`](../Src/Queue.lua#L557))
-  - `Complete` ([`../Src/Queue.lua#L578`](../Src/Queue.lua#L578))
-  - `AckPayloadMatches` ([`../Src/Queue.lua#L615`](../Src/Queue.lua#L615))
-  - `OnChatEvent` ([`../Src/Queue.lua#L674`](../Src/Queue.lua#L674))
-  - `TryConsumeLateAck` ([`../Src/Queue.lua#L695`](../Src/Queue.lua#L695))
-  - `OnOpenChat` ([`../Src/Queue.lua#L724`](../Src/Queue.lua#L724))
-  - `TryContinue` ([`../Src/Queue.lua#L734`](../Src/Queue.lua#L734))
-  - `ResetStallTimer` ([`../Src/Queue.lua#L752`](../Src/Queue.lua#L752))
-  - `CancelStallTimer` ([`../Src/Queue.lua#L769`](../Src/Queue.lua#L769))
-  - `OnStallTimeout` ([`../Src/Queue.lua#L776`](../Src/Queue.lua#L776))
-  - `CreateContinueFrame` ([`../Src/Queue.lua#L797`](../Src/Queue.lua#L797))
-  - `ShowContinuePrompt` ([`../Src/Queue.lua#L853`](../Src/Queue.lua#L853))
-  - `HideContinuePrompt` ([`../Src/Queue.lua#L885`](../Src/Queue.lua#L885))
-  - `EnableEscapeCancel` ([`../Src/Queue.lua#L896`](../Src/Queue.lua#L896))
-  - `DisableEscapeCancel` ([`../Src/Queue.lua#L928`](../Src/Queue.lua#L928))
-  - `Cancel` ([`../Src/Queue.lua#L935`](../Src/Queue.lua#L935))
+  - `Queue:IsAcceptableAck() → nil`: Check if a received chat event is an acceptable acknowledgement for an expected event. ([`../Src/Queue.lua#L604`](../Src/Queue.lua#L604))
+  - `Init` ([`../Src/Queue.lua#L238`](../Src/Queue.lua#L238))
+  - `Reset` ([`../Src/Queue.lua#L257`](../Src/Queue.lua#L257))
+  - `IsOpenWorld` ([`../Src/Queue.lua#L274`](../Src/Queue.lua#L274))
+  - `IsCommunityChannelEntry` ([`../Src/Queue.lua#L282`](../Src/Queue.lua#L282))
+  - `ClassifyEntry` ([`../Src/Queue.lua#L296`](../Src/Queue.lua#L296))
+  - `GetPolicy` ([`../Src/Queue.lua#L350`](../Src/Queue.lua#L350))
+  - `GetConfirmEventForEntry` ([`../Src/Queue.lua#L365`](../Src/Queue.lua#L365))
+  - `TrackPendingAck` ([`../Src/Queue.lua#L380`](../Src/Queue.lua#L380))
+  - `GetActivePolicySnapshot` ([`../Src/Queue.lua#L388`](../Src/Queue.lua#L388))
+  - `IsActive` ([`../Src/Queue.lua#L403`](../Src/Queue.lua#L403))
+  - `ClearPendingAck` ([`../Src/Queue.lua#L409`](../Src/Queue.lua#L409))
+  - `Enqueue` ([`../Src/Queue.lua#L420`](../Src/Queue.lua#L420))
+  - `Flush` ([`../Src/Queue.lua#L432`](../Src/Queue.lua#L432))
+  - `RequiresHardwareEvent` ([`../Src/Queue.lua#L454`](../Src/Queue.lua#L454))
+  - `SendNext` ([`../Src/Queue.lua#L459`](../Src/Queue.lua#L459))
+  - `BeginEntry` ([`../Src/Queue.lua#L507`](../Src/Queue.lua#L507))
+  - `HandleAck` ([`../Src/Queue.lua#L547`](../Src/Queue.lua#L547))
+  - `AssumeAck` ([`../Src/Queue.lua#L556`](../Src/Queue.lua#L556))
+  - `RawSend` ([`../Src/Queue.lua#L566`](../Src/Queue.lua#L566))
+  - `Complete` ([`../Src/Queue.lua#L587`](../Src/Queue.lua#L587))
+  - `AckPayloadMatches` ([`../Src/Queue.lua#L624`](../Src/Queue.lua#L624))
+  - `OnChatEvent` ([`../Src/Queue.lua#L683`](../Src/Queue.lua#L683))
+  - `TryConsumeLateAck` ([`../Src/Queue.lua#L704`](../Src/Queue.lua#L704))
+  - `OnOpenChat` ([`../Src/Queue.lua#L733`](../Src/Queue.lua#L733))
+  - `TryContinue` ([`../Src/Queue.lua#L743`](../Src/Queue.lua#L743))
+  - `ResetStallTimer` ([`../Src/Queue.lua#L761`](../Src/Queue.lua#L761))
+  - `CancelStallTimer` ([`../Src/Queue.lua#L778`](../Src/Queue.lua#L778))
+  - `OnStallTimeout` ([`../Src/Queue.lua#L785`](../Src/Queue.lua#L785))
+  - `CreateContinueFrame` ([`../Src/Queue.lua#L806`](../Src/Queue.lua#L806))
+  - `ShowContinuePrompt` ([`../Src/Queue.lua#L862`](../Src/Queue.lua#L862))
+  - `HideContinuePrompt` ([`../Src/Queue.lua#L894`](../Src/Queue.lua#L894))
+  - `EnableEscapeCancel` ([`../Src/Queue.lua#L905`](../Src/Queue.lua#L905))
+  - `DisableEscapeCancel` ([`../Src/Queue.lua#L937`](../Src/Queue.lua#L937))
+  - `Cancel` ([`../Src/Queue.lua#L944`](../Src/Queue.lua#L944))
 - Events registered:
   - `CHAT_MSG_SAY`, `CHAT_MSG_YELL`, `CHAT_MSG_EMOTE`, `CHAT_MSG_WHISPER_INFORM`, `CHAT_MSG_BN_WHISPER_INFORM`, `CHAT_MSG_CHANNEL`, `CHAT_MSG_COMMUNITIES_CHANNEL`, `CHAT_MSG_PARTY`, `CHAT_MSG_PARTY_LEADER`, `CHAT_MSG_RAID`, `CHAT_MSG_RAID_LEADER`, `CHAT_MSG_RAID_WARNING`, `CHAT_MSG_INSTANCE_CHAT`, `CHAT_MSG_INSTANCE_CHAT_LEADER`, `CHAT_MSG_GUILD`, `CHAT_MSG_OFFICER`, `CHAT_MSG_GUILD_DISCORD` (registered from `ALL_CONFIRM_EVENTS`) ([`../Src/Queue.lua#L178-L205`](../Src/Queue.lua#L178-L205), [`../Src/Queue.lua#L242-L246`](../Src/Queue.lua#L242-L246)).
   - Hook to `ChatFrameUtil.OpenChat` for continue flow.
@@ -874,8 +881,8 @@ Initialised on `PLAYER_ENTERING_WORLD` by `Yapper.lua`.
 - Methods:
   - `Chat:Init() → nil` ([`../Src/Chat.lua#L55`](../Src/Chat.lua#L55))
   - `Chat:SendPosts(posts, chatType, language, target) → boolean, string|nil, number|nil, string|nil` ([`../Src/Chat.lua#L144`](../Src/Chat.lua#L144))
-  - `Chat:OnSend(text, chatType, language, target) → boolean` ([`../Src/Chat.lua#L259`](../Src/Chat.lua#L259))
-  - `Chat:DirectSend(msg, chatType, language, target) → nil` ([`../Src/Chat.lua#L274`](../Src/Chat.lua#L274))
+  - `Chat:OnSend(text, chatType, language, target) → boolean` ([`../Src/Chat.lua#L263`](../Src/Chat.lua#L263))
+  - `Chat:DirectSend(msg, chatType, language, target) → nil` ([`../Src/Chat.lua#L282`](../Src/Chat.lua#L282))
 - Invariants:
   - `Chat:SendPosts` is the only send pipeline. `Chat:OnSend` (single-line overlay) and `Multiline:Submit` both funnel into it, so history, `PRE_SEND`, chunking, `PRE_CHUNK`, lockdown checks and stalled-queue recovery behave identically in both modes.
   - Every post is chunked, then the whole composition is enqueued as **one** ordered sequence so ack tracking cannot interleave.
@@ -900,15 +907,15 @@ Lazy frame creation; active only when user enters multiline mode.
   - `Language` [`../Src/Multiline.lua#L62`](../Src/Multiline.lua#L62)
   - `Target` [`../Src/Multiline.lua#L63`](../Src/Multiline.lua#L63)
 - Methods:
-  - `Multiline:OnLockdownEnd() → nil`: Called when combat ends (PLAYER_REGEN_ENABLED). ([`../Src/Multiline.lua#L1367`](../Src/Multiline.lua#L1367))
-  - `Multiline:OnLockdownStart() → nil`: Called when combat starts (PLAYER_REGEN_DISABLED). ([`../Src/Multiline.lua#L1326`](../Src/Multiline.lua#L1326))
+  - `Multiline:OnLockdownEnd() → nil`: Called when combat ends (PLAYER_REGEN_ENABLED). ([`../Src/Multiline.lua#L1386`](../Src/Multiline.lua#L1386))
+  - `Multiline:OnLockdownStart() → nil`: Called when combat starts (PLAYER_REGEN_DISABLED). ([`../Src/Multiline.lua#L1345`](../Src/Multiline.lua#L1345))
   - `UpdateLabelGap` [`../Src/Multiline.lua#L340`](../Src/Multiline.lua#L340)
   - `CreateFrame` [`../Src/Multiline.lua#L371`](../Src/Multiline.lua#L371)
   - `Enter` [`../Src/Multiline.lua#L909`](../Src/Multiline.lua#L909)
   - `Exit` [`../Src/Multiline.lua#L1058`](../Src/Multiline.lua#L1058)
   - `Submit` [`../Src/Multiline.lua#L1187`](../Src/Multiline.lua#L1187)
-  - `Cancel` [`../Src/Multiline.lua#L1293`](../Src/Multiline.lua#L1293)
-  - `ApplyTheme` [`../Src/Multiline.lua#L1386`](../Src/Multiline.lua#L1386)
+  - `Cancel` [`../Src/Multiline.lua#L1300`](../Src/Multiline.lua#L1300)
+  - `ApplyTheme` [`../Src/Multiline.lua#L1405`](../Src/Multiline.lua#L1405)
 - Split preview:
   - `Multiline:RefreshPreview() → nil` ([`../Src/Multiline.lua#L228`](../Src/Multiline.lua#L228)) — recomputes the dry-run split and refreshes the label-row counter (`N posts · maxVis/limit`) and the read-only side pane (total character count header, then the exact chunks with delineators). Gated by `EditBox.ShowSplitPreview`; the pane additionally hides when `EditBox.PreviewCollapsed` is set via the label-row toggle, which also returns focus to the editor. SetText is skipped when the rendered string is unchanged.
   - `Multiline:SchedulePreviewRefresh() → nil` ([`../Src/Multiline.lua#L320`](../Src/Multiline.lua#L320)) — 0.15s debounce from `OnTextChanged`; the timer nils itself on fire. `CancelPreviewTimer` runs on Exit/Submit/frame-Hide, which also clear the cached counter/body strings.
@@ -1169,26 +1176,30 @@ Per-category page builders called by `BuildConfigUI`.
 ## Utilities
 
 - Methods:
-  - `Utils:SafeWidgetBoolean(widget, method) → boolean|nil`: Secret-safe boolean read for widget methods (HasFocus, IsShown, IsVisible, ...) whose return may be a secret under enforced addon restrictions; call and truthiness coercion each run inside pcall, so secret/erroring/absent results return nil ("unknown") instead of raising or fabricating a state. ([`../Src/Utils.lua#L270`](../Src/Utils.lua#L270))
-  - `Utils:SafeNumber(value, fallback) → number`: Return a sanitized number, or `fallback` when the value is nil/secret/non-numeric. Convenience wrapper around SanitizeNumber. ([`../Src/Utils.lua#L252`](../Src/Utils.lua#L252))
-  - `Utils:SanitizeNumber(value) → number|nil`: Return a number only when it is usable from tainted code; secret numbers (which pass `or 0` then fail inside Blizzard arithmetic) return nil. ([`../Src/Utils.lua#L241`](../Src/Utils.lua#L241))
-  - `Utils:SanitizeTarget(value) → string|number|nil`: Return a chat target only when it is usable from tainted code. Secret values (and non-string/number types) return nil so callers treat them as "no target" instead of erroring on comparisons. ([`../Src/Utils.lua#L225`](../Src/Utils.lua#L225))
-  - `Utils:StripDisplayEscapes(text) → string`: Strip display-only WoW escape sequences from text while preserving complete hyperlinks. ([`../Src/Utils.lua#L404`](../Src/Utils.lua#L404))
-  - `Utils:IsUnambiguousBnetTarget(target) → boolean`: Return true when target is an unambiguous Battle.net identifier, such as a numeric ID or BattleTag containing `#`. ([`../Src/Utils.lua#L559`](../Src/Utils.lua#L559))
-  - `Utils:SetFontIfChanged(widget, face, size, flags) → boolean`: Set a widget's font only when the target differs from the current font; returns whether SetFont was called. ([`../Src/Utils.lua#L518`](../Src/Utils.lua#L518))
-  - `Utils:IsForeverClient() → boolean`: True on the World of Warcraft: Forever client, detected via Forever-only API surfaces first, then flavour/product labels (camelot/forever/classicplus variants), then a 1.6x build-version heuristic. Cached after first call. ([`../Src/Utils.lua#L311`](../Src/Utils.lua#L311))
-  - `Utils:HasRegionalUniqueNames() → boolean`: True when the current ruleset has surname-bearing regional-unique player names — Blizzard's own `RegionalUniqueNamesEnabled()` gate; intentionally independent of `IsForeverClient()`. ([`../Src/Utils.lua#L363`](../Src/Utils.lua#L363))
-  - `Utils:NormaliseCharName(name) → string|nil`: Canonicalise a character name for comparison — strips the `-Realm` suffix on retail; on regional-unique-names clients (Forever) keeps the surname and canonicalises "First Last"/"First-Last" to a single lowercase space-separated form. ([`../Src/Utils.lua#L382`](../Src/Utils.lua#L382))
+  - `Utils:SafeWidgetBoolean(widget, method) → boolean|nil`: Secret-safe boolean read for widget methods (HasFocus, IsShown, IsVisible, ...) whose return may be a secret under enforced addon restrictions; call and truthiness coercion each run inside pcall, so secret/erroring/absent results return nil ("unknown") instead of raising or fabricating a state. ([`../Src/Utils.lua#L328`](../Src/Utils.lua#L328))
+  - `Utils:SafeNumber(value, fallback) → number`: Return a sanitized number, or `fallback` when the value is nil/secret/non-numeric. Convenience wrapper around SanitizeNumber. ([`../Src/Utils.lua#L310`](../Src/Utils.lua#L310))
+  - `Utils:SanitizeNumber(value) → number|nil`: Return a number only when it is usable from tainted code; secret numbers (which pass `or 0` then fail inside Blizzard arithmetic) return nil. ([`../Src/Utils.lua#L299`](../Src/Utils.lua#L299))
+  - `Utils:SanitizeTarget(value) → string|number|nil`: Return a chat target only when it is usable from tainted code. Secret values (and non-string/number types) return nil so callers treat them as "no target" instead of erroring on comparisons. ([`../Src/Utils.lua#L283`](../Src/Utils.lua#L283))
+  - `Utils:StripDisplayEscapes(text) → string`: Strip display-only WoW escape sequences from text while preserving complete hyperlinks. ([`../Src/Utils.lua#L462`](../Src/Utils.lua#L462))
+  - `Utils:IsUnambiguousBnetTarget(target) → boolean`: Return true when target is an unambiguous Battle.net identifier, such as a numeric ID or BattleTag containing `#`. ([`../Src/Utils.lua#L617`](../Src/Utils.lua#L617))
+  - `Utils:SetFontIfChanged(widget, face, size, flags) → boolean`: Set a widget's font only when the target differs from the current font; returns whether SetFont was called. ([`../Src/Utils.lua#L576`](../Src/Utils.lua#L576))
+  - `Utils:IsForeverClient() → boolean`: True on the World of Warcraft: Forever client, detected via Forever-only API surfaces first, then flavour/product labels (camelot/forever/classicplus variants), then a 1.6x build-version heuristic. Cached after first call. ([`../Src/Utils.lua#L369`](../Src/Utils.lua#L369))
+  - `Utils:HasRegionalUniqueNames() → boolean`: True when the current ruleset has surname-bearing regional-unique player names — Blizzard's own `RegionalUniqueNamesEnabled()` gate; intentionally independent of `IsForeverClient()`. ([`../Src/Utils.lua#L421`](../Src/Utils.lua#L421))
+  - `Utils:NormaliseCharName(name) → string|nil`: Canonicalise a character name for comparison — strips the `-Realm` suffix on retail; on regional-unique-names clients (Forever) keeps the surname and canonicalises "First Last"/"First-Last" to a single lowercase space-separated form. ([`../Src/Utils.lua#L440`](../Src/Utils.lua#L440))
   - `Utils:SafeToString(value) → string`: Convert diagnostic values without stringifying secret values; returns `<secret>` for secret values and `<unavailable>` when conversion fails. ([`../Src/Utils.lua#L34`](../Src/Utils.lua#L34))
-  - `Utils:IsChatOrCombatLockdown() → boolean`: Return true when either chat-messaging or combat lockdown is active. ([`../Src/Utils.lua#L120`](../Src/Utils.lua#L120))
-  - `Utils:IsAnyAddOnRestriction() → boolean`: Return true while any addon restriction type is enforced — secret values may exist in Blizzard code paths, so tainted forwarding can hit illegal secret comparisons. ([`../Src/Utils.lua#L110`](../Src/Utils.lua#L110))
-  - `Utils:IsChatOrAnyRestriction() → boolean`: Return true while chat lockdown or ANY addon restriction type is enforced — the gate for hook bodies and open/send paths where plain combat lockdown must NOT dead-key chat but enforced restrictions can latch secret values. ([`../Src/Utils.lua#L134`](../Src/Utils.lua#L134))
-  - `Utils:IsRestricted() → boolean`: Return true while chat/combat lockdown or ANY addon restriction type is enforced — the gate for paths that already treated combat lockdown as a no-touch regime (attribute sync, proxy writes, active-window claims). ([`../Src/Utils.lua#L144`](../Src/Utils.lua#L144))
-  - `Utils:IsCombatLockdown() → boolean`: Return true when protected-frame combat restrictions are active. ([`../Src/Utils.lua#L95`](../Src/Utils.lua#L95))
-  - `Utils:AssertType(value, expectedType, default) → any`: Assert type matches expected, returning the original value or default. ([`../Src/Utils.lua#L181`](../Src/Utils.lua#L181))
-  - `Utils:EnsureTablePath(root, ...) → table`: Ensure a table path exists, creating intermediate tables as needed, and return the deepest table. ([`../Src/Utils.lua#L165`](../Src/Utils.lua#L165))
-  - `Utils:EnsureTable(t) → table`: Ensure a value is a table, returning it or a new empty table. ([`../Src/Utils.lua#L157`](../Src/Utils.lua#L157))
-  - `Utils:Deleet(word) → string`: Convert leetspeak characters back to their base alphabet equivalents. ([`../Src/Utils.lua#L574`](../Src/Utils.lua#L574))
+  - `Utils:IsChatOrCombatLockdown() → boolean`: Return true when either chat-messaging or combat lockdown is active. ([`../Src/Utils.lua#L177`](../Src/Utils.lua#L177))
+  - `Utils:IsChatMessagingLockdown() → boolean`: Authoritative send-time verdict: return true only when `C_ChatInfo.InChatMessagingLockdown()` reads true right now. Draft and handoff decisions verify this directly instead of trusting the broader regime probes, whose memoised/event-driven state can transiently disagree with the live condition; live read by contract, never memoised. ([`../Src/Utils.lua#L100`](../Src/Utils.lua#L100))
+  - `Utils:DebugLockdownSnapshot() → string`: DEBUG-gated one-line snapshot of every signal feeding the lockdown belief (messaging verdict + per-type restriction states) via `LockdownPolicy:DescribeLockdown`; returns "" while DEBUG is off so hot decision points can call it unconditionally. ([`../Src/Utils.lua#L113`](../Src/Utils.lua#L113))
+  - `Utils:IsAnyAddOnRestriction() → boolean`: Return true while any addon restriction type is enforced — secret values may exist in Blizzard code paths, so tainted forwarding can hit illegal secret comparisons. ([`../Src/Utils.lua#L142`](../Src/Utils.lua#L142))
+  - `Utils:IsAnyAddOnRestrictionExceptCombat() → boolean`: Return true while any addon restriction type other than Combat is enforced. The 12.x Combat type is active through every plain fight, where chat stays fully usable; handback decisions gate on this so a fight does not dead-key Yapper in the open world. ([`../Src/Utils.lua#L156`](../Src/Utils.lua#L156))
+  - `Utils:IsChatHandbackRegime() → boolean`: Return true when Yapper must hand messaging back to Blizzard — chat messaging lockdown, or any enforced restriction type other than Combat. Gating handback decisions on the broad any-restriction probe made the 12.x Combat type (active through every plain fight) draft slash commands and suppress the chat keys in the open world until a later restriction lift restored them. ([`../Src/Utils.lua#L171`](../Src/Utils.lua#L171))
+  - `Utils:IsChatOrAnyRestriction() → boolean`: Return true while chat lockdown or ANY addon restriction type (including the 12.x Combat type) is enforced — taint-guard use only: native-state touch points gate on this so tainted reads/writes never land while any type produces secrets. Messaging handback decisions must NOT gate on this; they use `IsChatHandbackRegime` instead. ([`../Src/Utils.lua#L192`](../Src/Utils.lua#L192))
+  - `Utils:IsRestricted() → boolean`: Return true while chat/combat lockdown or ANY addon restriction type is enforced — the gate for paths that already treated combat lockdown as a no-touch regime (attribute sync, proxy writes, active-window claims). ([`../Src/Utils.lua#L202`](../Src/Utils.lua#L202))
+  - `Utils:IsCombatLockdown() → boolean`: Return true when protected-frame combat restrictions are active. ([`../Src/Utils.lua#L127`](../Src/Utils.lua#L127))
+  - `Utils:AssertType(value, expectedType, default) → any`: Assert type matches expected, returning the original value or default. ([`../Src/Utils.lua#L239`](../Src/Utils.lua#L239))
+  - `Utils:EnsureTablePath(root, ...) → table`: Ensure a table path exists, creating intermediate tables as needed, and return the deepest table. ([`../Src/Utils.lua#L223`](../Src/Utils.lua#L223))
+  - `Utils:EnsureTable(t) → table`: Ensure a value is a table, returning it or a new empty table. ([`../Src/Utils.lua#L215`](../Src/Utils.lua#L215))
+  - `Utils:Deleet(word) → string`: Convert leetspeak characters back to their base alphabet equivalents. ([`../Src/Utils.lua#L632`](../Src/Utils.lua#L632))
 
 ## TotalRP3Bridge
 
@@ -1254,9 +1265,9 @@ Self-bootstrapping (own `ADDON_LOADED` / `PLAYER_LOGIN` frame); not initialised 
 ## EditBox.Keybinds
 
 - Methods:
-  - `Keybinds:RestoreOverridesAfterRestrictions() → nil`: Re-apply Yapper's override bindings after every addon restriction has lifted. Restoration goes through `ApplyButtonOverrides` rather than raw `SetOverrideBindingClick` writes so keys yielded to active binding contexts (for example housing editor modes) stay yielded. No-op unless suppression actually happened. ([`../Src/EditBox/Keybinds.lua#L518`](../Src/EditBox/Keybinds.lua#L518))
-  - `Keybinds:SuppressOverridesForRestrictions() → nil`: Drop all override bindings while restrictions are armed or enforced so Blizzard's native chat bindings receive Enter, slash, reply, and re-whisper keys in secure context. This prevents Yapper's tainted PostClick path from walking secret chat state through `OpenChat`/`ReplyTell`; override set/clear itself is not protected, so it remains safe during the restriction event's Activating window and under lockdown. ([`../Src/EditBox/Keybinds.lua#L498`](../Src/EditBox/Keybinds.lua#L498))
-  - `Keybinds:SyncContextYields() → nil`: Re-apply override bindings so keys claimed by an active binding context (e.g. housing editor modes) stay yielded; unlike `RefreshOverrides` it intentionally runs during combat/chat lockdown since override set/clear is not a protected operation. Called by binding-context and housing-selection change triggers. ([`../Src/EditBox/Keybinds.lua#L557`](../Src/EditBox/Keybinds.lua#L557))
+  - `Keybinds:RestoreOverridesAfterRestrictions() → nil`: Re-apply Yapper's override bindings after every addon restriction has lifted. Restoration goes through `ApplyButtonOverrides` rather than raw `SetOverrideBindingClick` writes so keys yielded to active binding contexts (for example housing editor modes) stay yielded. No-op unless suppression actually happened. ([`../Src/EditBox/Keybinds.lua#L519`](../Src/EditBox/Keybinds.lua#L519))
+  - `Keybinds:SuppressOverridesForRestrictions() → nil`: Drop all override bindings while restrictions are armed or enforced so Blizzard's native chat bindings receive Enter, slash, reply, and re-whisper keys in secure context. This prevents Yapper's tainted PostClick path from walking secret chat state through `OpenChat`/`ReplyTell`; override set/clear itself is not protected, so it remains safe during the restriction event's Activating window and under lockdown. ([`../Src/EditBox/Keybinds.lua#L499`](../Src/EditBox/Keybinds.lua#L499))
+  - `Keybinds:SyncContextYields() → nil`: Re-apply override bindings so keys claimed by an active binding context (e.g. housing editor modes) stay yielded; unlike `RefreshOverrides` it intentionally runs during combat/chat lockdown since override set/clear is not a protected operation. Called by binding-context and housing-selection change triggers. ([`../Src/EditBox/Keybinds.lua#L558`](../Src/EditBox/Keybinds.lua#L558))
 
 ## Strings
 

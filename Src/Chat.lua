@@ -144,7 +144,11 @@ end
 function Chat:SendPosts(posts, chatType, language, target)
     if type(posts) ~= "table" or #posts == 0 then return false end
 
-    if YapperTable.Utils and YapperTable.Utils:IsChatLockdown() then
+    -- Send-time verification against the messaging verdict itself: regime
+    -- probes can transiently read locked while messaging is still usable,
+    -- and vetoing on such a transient silently swallowed sends.
+    if YapperTable.Utils and YapperTable.Utils.IsChatMessagingLockdown
+        and YapperTable.Utils:IsChatMessagingLockdown() then
         return false
     end
 
@@ -257,11 +261,15 @@ end
 
 --- Process a message from the single-line overlay.
 function Chat:OnSend(text, chatType, language, target)
-    -- Final pre-dispatch guard: if chat lockdown activated between key handling
-    -- and this send call, handoff and keep the message as a draft.
-    if YapperTable.Utils and YapperTable.Utils:IsChatLockdown() then
+    -- Final pre-dispatch guard: if chat messaging locked down between key
+    -- handling and this send call, handoff and keep the message as a draft.
+    -- Verified against the messaging verdict itself (see SendPosts).
+    if YapperTable.Utils and YapperTable.Utils.IsChatMessagingLockdown
+        and YapperTable.Utils:IsChatMessagingLockdown() then
         local eb = YapperTable.EditBox
         if eb and eb.HandoffToBlizzard and eb.Overlay and eb.Overlay:IsShown() then
+            YapperTable.Utils:DebugPrint("OnSend: messaging lockdown verified - handing off.",
+                YapperTable.Utils:DebugLockdownSnapshot())
             eb:HandoffToBlizzard(false, true)
         end
         return false
@@ -272,10 +280,14 @@ end
 
 --- Send a single message through Router (or raw fallback).
 function Chat:DirectSend(msg, chatType, language, target)
-    -- Last-chance guard: lockdown might flip after OnSend's initial check.
-    if YapperTable.Utils and YapperTable.Utils:IsChatLockdown() then
+    -- Last-chance guard: messaging lockdown might flip after OnSend's
+    -- initial check. Verified against the messaging verdict itself.
+    if YapperTable.Utils and YapperTable.Utils.IsChatMessagingLockdown
+        and YapperTable.Utils:IsChatMessagingLockdown() then
         local eb = YapperTable.EditBox
         if eb and eb.HandoffToBlizzard and eb.Overlay and eb.Overlay:IsShown() then
+            YapperTable.Utils:DebugPrint("DirectSend: messaging lockdown verified - handing off.",
+                YapperTable.Utils:DebugLockdownSnapshot())
             eb:HandoffToBlizzard(false, true)
         end
         return false

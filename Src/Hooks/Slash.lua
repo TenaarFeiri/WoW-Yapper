@@ -104,12 +104,15 @@ function EditBox:ForwardSlashCommand(text)
         return
     end
 
-    -- Chat lockdown: save draft and handoff. Non-chat restrictions are
-    -- deliberately NOT gated here: most commands touch no unit data and
-    -- forward fine while secrets exist. Handlers that do read restricted
-    -- data (e.g. /invite's GetUnitName) fail inside the pcall'd SendText
-    -- and fall back to the same handoff, so nothing errors out.
-    if utils and utils:IsChatOrAnyRestriction() then
+    -- Handback regime: save draft and handoff. Gated on IsChatHandbackRegime
+    -- (chat messaging lockdown + non-Combat restrictions), NOT the broad
+    -- any-restriction probe: the 12.x Combat type is active through every
+    -- plain fight, where chat stays fully usable -- drafting /commands there
+    -- printed "Draft saved" with no lockdown at all. Non-chat instanced
+    -- restrictions still hand off (native attribute writes latch secrets,
+    -- #876); handlers that read restricted data (e.g. /invite's GetUnitName)
+    -- fail inside the pcall'd SendText and fall back to the same handoff.
+    if utils and utils.IsChatHandbackRegime and utils:IsChatHandbackRegime() then
         self:HandoffToBlizzard()
         return
     end

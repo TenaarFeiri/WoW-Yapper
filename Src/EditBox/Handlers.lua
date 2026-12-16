@@ -480,8 +480,14 @@ function EditBox:SetupOverlayScripts()
 
         -- Already in lockdown before this send: save draft and hand off.
         -- (A lockdown starting mid-typing is handled by the event path below.)
-        if YapperTable.Utils and YapperTable.Utils:IsChatLockdown() then
-            YapperTable.Utils:DebugPrint("OnEnterPressed: IsChatLockdown=true, calling HandoffToBlizzard")
+        -- Verified against the messaging verdict itself: the regime probes
+        -- can transiently read locked while InChatMessagingLockdown is
+        -- still false, and drafting on such a transient ate sends with no
+        -- combat happening.
+        if YapperTable.Utils and YapperTable.Utils.IsChatMessagingLockdown
+            and YapperTable.Utils:IsChatMessagingLockdown() then
+            YapperTable.Utils:DebugPrint("OnEnterPressed: messaging lockdown verified - handing off.",
+                YapperTable.Utils:DebugLockdownSnapshot())
             self:HandoffToBlizzard()
             return
         end
@@ -860,6 +866,7 @@ function EditBox:SetupOverlayScripts()
 
     local observedLockdown = false
     local lockdownPollElapsed = 0
+    local lockdownStartConfirm = 0
 
     local function HandleEvent(_, event, ...)
         local isLockdownStartEvent = (event == "PLAYER_REGEN_DISABLED" or event == "CHALLENGE_MODE_START")
@@ -950,14 +957,19 @@ function EditBox:SetupOverlayScripts()
                 self:SetChatCompatibilityEnabled(false)
             end
             self:UpdateFocusOverride()
-            -- While any restriction is armed/enforced, invoking Blizzard's
+            -- While a handback regime is armed/enforced, invoking Blizzard's
             -- open/reply flow from our tainted keybind PostClick detonates on
             -- secret state inside UpdateHeader (issue #876). Drop the
             -- override bindings so the native bindings own the keys in
             -- secure context. Plain combat (REGEN alone) is excluded: chat
             -- stays usable in combat and Yapper still opens the overlay.
+            -- IsChatOrAnyRestriction could not express that exclusion -- the
+            -- 12.x Combat restriction type is active through every fight, so
+            -- the broad probe read true in the open world and suppressed the
+            -- chat keys until a later restriction lift restored them.
             if restrictionArmed
-                or (YapperTable.Utils and YapperTable.Utils:IsChatOrAnyRestriction()) then
+                or (YapperTable.Utils and YapperTable.Utils.IsChatHandbackRegime
+                    and YapperTable.Utils:IsChatHandbackRegime()) then
                 local kb = YapperTable.EditBox and YapperTable.EditBox.Keybinds
                 if kb and kb.SuppressOverridesForRestrictions then
                     kb:SuppressOverridesForRestrictions()
@@ -996,7 +1008,10 @@ function EditBox:SetupOverlayScripts()
                 or YapperTable.Config.System.DEBUG then
                 if not self._lockdown.eventRunning then
                     self._lockdown.eventRunning = true
-                    YapperTable.Utils:DebugPrint("Lockdown event triggered (DEBUG or real lockdown).")
+                    YapperTable.Utils:DebugPrint("Lockdown event triggered (DEBUG or real lockdown).",
+                        YapperTable.Utils.DebugLockdownSnapshot
+                            and YapperTable.Utils:DebugLockdownSnapshot() or "",
+                        "restrictionEnforcing=" .. tostring(restrictionEnforcing == true))
                     beginDeferredHandoff()
                 end
                 return
@@ -1224,7 +1239,20 @@ function EditBox:SetupOverlayScripts()
         lockdownPollElapsed = 0
 
         local currentLockdown = YapperTable.Utils and YapperTable.Utils:IsChatLockdown() or false
-        if currentLockdown == observedLockdown then return end
+        if currentLockdown == observedLockdown then
+            lockdownStartConfirm = 0
+            return
+        end
+        if currentLockdown then
+            -- Start edges must hold across two polls. The poll exists to
+            -- catch lockdowns the events miss, but arming the handoff FSM
+            -- on a single transient read drafts the compose session once
+            -- the idle timer fires -- the "Draft saved with no combat
+            -- happening" report. End edges stay immediate: cleanup is safe.
+            lockdownStartConfirm = lockdownStartConfirm + 1
+            if lockdownStartConfirm < 2 then return end
+        end
+        lockdownStartConfirm = 0
         observedLockdown = currentLockdown
         HandleEvent(frame, currentLockdown and "PLAYER_REGEN_DISABLED" or "PLAYER_REGEN_ENABLED")
     end)
@@ -1239,6 +1267,21 @@ function EditBox:ResetLockdownIdleTimer(isMultiline)
         -- Bail if the overlay was closed normally (sent/escaped) meanwhile.
         if not self.Overlay or not self.Overlay:IsShown() then
             YapperTable.Utils:DebugPrint("Timer fired but overlay was hidden - bailing handoff.")
+            self._lockdown.idleTimer = nil
+            return
+        end
+
+        -- The handoff must still have a real regime behind it. The timer is
+        -- armed by event edges and the 0.25s poll; a lockdown that lifted
+        -- (or a transient probe flap) during the idle wait must not draft
+        -- the user's text. DEBUG simulates the FSM without a real lockdown,
+        -- so it skips the verification like the immediate check does.
+        local debugSim = YapperTable.Config and YapperTable.Config.System
+            and YapperTable.Config.System.DEBUG
+        if not debugSim
+            and not (self._restrictionArmed
+                or (YapperTable.Utils and YapperTable.Utils:IsChatLockdown())) then
+            YapperTable.Utils:DebugPrint("Timer fired but lockdown lifted - keeping the overlay.")
             self._lockdown.idleTimer = nil
             return
         end

@@ -1192,8 +1192,15 @@ function Multiline:Submit()
 	self._previewLastText = nil
 	self._previewChunks = nil
 
-	-- If in lockdown, save draft and close instead of attempting to send.
-	if YapperTable.Utils and YapperTable.Utils:IsChatLockdown() then
+	-- If chat messaging is locked down, save draft and close instead of
+	-- attempting to send. Verified against the messaging verdict itself:
+	-- regime-probe transients must not draft a storyteller post that
+	-- Blizzard would still accept.
+	if YapperTable.Utils and YapperTable.Utils.IsChatMessagingLockdown
+		and YapperTable.Utils:IsChatMessagingLockdown() then
+		YapperTable.Utils:DebugPrint("Multiline:Submit: messaging lockdown verified - drafting.",
+			YapperTable.Utils.DebugLockdownSnapshot
+				and YapperTable.Utils:DebugLockdownSnapshot() or "")
 		if self.EditBox and YapperTable.History then
 			local text = YapperTable.Recolour.CanonicalText(self.EditBox)
 			if text ~= "" then
@@ -1307,6 +1314,18 @@ function Multiline:ResetLockdownIdleTimer()
 	self._lockdownIdleTimer = C_Timer.NewTimer(1.5, function()
 		self._lockdownIdleTimer = nil
 		if not (self.Frame and self.Frame:IsShown()) then return end
+
+		-- Same verification as EditBox's idle handoff: the lockdown must
+		-- still be real (or a Chat restriction still armed) when the idle
+		-- wait ends, or the editor stays open instead of drafting.
+		local eb = YapperTable.EditBox
+		local debugSim = YapperTable.Config and YapperTable.Config.System
+			and YapperTable.Config.System.DEBUG
+		if not debugSim
+			and not ((eb and eb._restrictionArmed)
+				or (YapperTable.Utils and YapperTable.Utils:IsChatLockdown())) then
+			return
+		end
 
 		-- Collapse to the overlay; Exit saves the full multiline draft.
 		self:Exit(true, false)

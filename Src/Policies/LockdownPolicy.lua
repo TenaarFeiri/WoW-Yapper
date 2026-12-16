@@ -40,14 +40,15 @@ function LockdownPolicy:IsAddOnRestrictionActive(restrictionType)
 end
 
 -- The restriction set only changes when the client dispatches
--- ADDON_RESTRICTION_STATE_CHANGED, so the any-restriction answer is memoised
--- and invalidated on that event. The memo carries a short TTL because event
--- invalidation alone cannot cover one window: the Activating dispatch
--- precedes enforcement, so a read at that moment can still see "clean" and
--- cache it; the TTL self-heals once enforcement lands. The per-value
--- IsSecret gates make that brief window safe regardless.
+-- ADDON_RESTRICTION_STATE_CHANGED, so the any-restriction answers are
+-- memoised and invalidated on that event. The memos carry a short TTL
+-- because event invalidation alone cannot cover one window: the Activating
+-- dispatch precedes enforcement, so a read at that moment can still see
+-- "clean" and cache it; the TTL self-heals once enforcement lands. The
+-- per-value IsSecret gates make that brief window safe regardless.
 local RESTRICTION_MEMO_TTL_SEC = 0.1
 local anyRestrictionMemo = nil -- { value, at }
+local anyHandbackMemo = nil    -- { value, at } (non-Combat types only)
 local restrictionWatcher = nil
 
 local function EnsureRestrictionWatcher()
@@ -55,6 +56,7 @@ local function EnsureRestrictionWatcher()
     restrictionWatcher = CreateFrame("Frame")
     restrictionWatcher:SetScript("OnEvent", function()
         anyRestrictionMemo = nil
+        anyHandbackMemo = nil
     end)
     restrictionWatcher:RegisterEvent("ADDON_RESTRICTION_STATE_CHANGED")
 end
@@ -84,6 +86,33 @@ function LockdownPolicy:IsAnyAddOnRestrictionActive()
     return value
 end
 
+--- True while any addon restriction type OTHER than Combat is enforced.
+--- The Combat type is active during plain open-world combat on 12.x
+--- clients, where chat stays fully usable; handback decisions (keybind
+--- suppression, slash-command drafting) gate on this so a fight does not
+--- dead-key Yapper for the whole engagement.
+--- @return boolean
+function LockdownPolicy:IsAnyAddOnRestrictionExceptCombatActive()
+    local memo = anyHandbackMemo
+    if memo and (GetTime() - memo.at) < RESTRICTION_MEMO_TTL_SEC then
+        return memo.value
+    end
+    local value = false
+    if self:HasAddOnRestrictionAPI() then
+        EnsureRestrictionWatcher()
+        local combatType = Enum.AddOnRestrictionType.Combat
+        for _, restrictionType in pairs(Enum.AddOnRestrictionType) do
+            if restrictionType ~= combatType
+                and self:IsAddOnRestrictionActive(restrictionType) then
+                value = true
+                break
+            end
+        end
+    end
+    anyHandbackMemo = { value = value, at = GetTime() }
+    return value
+end
+
 -- Returns true if chat messaging security restrictions are active.
 function LockdownPolicy:IsChatLockdown()
     -- The Chat restriction type is authoritative on clients with
@@ -94,6 +123,39 @@ function LockdownPolicy:IsChatLockdown()
         return true
     end
     return C_ChatInfo.InChatMessagingLockdown() == true
+end
+
+--- Authoritative send-time verdict: is chat messaging itself locked down
+--- right now? Draft and handoff decisions verify this directly. The FSM's
+--- armed/enforced flags and the memoised regime probes can transiently
+--- disagree with the live state, and drafting a compose session on such a
+--- transient is the "Draft saved with no combat happening" bug. Live read
+--- by contract: never memoised.
+--- @return boolean
+function LockdownPolicy:IsChatMessagingLockdown()
+    return C_ChatInfo.InChatMessagingLockdown() == true
+end
+
+--- One-line diagnostic of every signal feeding the lockdown belief: the
+--- messaging verdict plus each restriction type's live state. Consumers are
+--- DEBUG-gated decision points (draft gates, keybind dead-key, Show refuse)
+--- so a reproduction logs WHICH signal flipped instead of a bare "lockdown"
+--- claim. Live reads throughout; never memoised.
+--- @return string
+function LockdownPolicy:DescribeLockdown()
+    local parts = {}
+    local function add(label, value)
+        parts[#parts + 1] = label .. "=" .. tostring(value == true)
+    end
+    add("InChatMessagingLockdown", C_ChatInfo.InChatMessagingLockdown())
+    if self:HasAddOnRestrictionAPI() then
+        for name, restrictionType in pairs(Enum.AddOnRestrictionType) do
+            add(name, self:IsAddOnRestrictionActive(restrictionType))
+        end
+    else
+        parts[#parts + 1] = "C_RestrictedActions=absent"
+    end
+    return table.concat(parts, " ")
 end
 
 -- Returns true if protected-frame combat restrictions are active.

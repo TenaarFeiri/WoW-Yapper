@@ -213,7 +213,16 @@ function EditBox:Show(origEditBox)
     -- the native box (GetText/SetText/ApplyProxyMode) that latch secret
     -- values (#876). Non-Chat restriction types leave messaging usable and
     -- must not dead-key the overlay through whole dungeons/encounters.
-    if Utils:IsChatLockdown() or self._restrictionArmed then return end
+    if Utils:IsChatLockdown() or self._restrictionArmed then
+        -- The open refusal IS the "no unlimited text space" symptom; log
+        -- which signal held the belief when debugging a report.
+        if Utils.DebugLockdownSnapshot then
+            Utils:DebugPrint("Show refused: lockdown belief active.",
+                Utils:DebugLockdownSnapshot(),
+                "restrictionArmed=" .. tostring(self._restrictionArmed == true))
+        end
+        return
+    end
 
     -- Never replace the queue's active delivery editor; manual queue
     -- continuations are consumed by the hardware-event open paths before

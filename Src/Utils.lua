@@ -91,6 +91,38 @@ function Utils:IsChatLockdown()
     return C_ChatInfo.InChatMessagingLockdown() == true
 end
 
+--- Authoritative send-time verdict: chat messaging itself is locked down
+--- right now (InChatMessagingLockdown). Draft and handoff decisions verify
+--- this directly instead of trusting the broader regime probes, whose
+--- memoised/event-driven state can transiently disagree with the live
+--- condition. Live read by contract: never memoised.
+--- @return boolean
+function Utils:IsChatMessagingLockdown()
+    local policy = YapperTable and YapperTable.LockdownPolicy
+    if policy and type(policy.IsChatMessagingLockdown) == "function" then
+        return policy:IsChatMessagingLockdown() == true
+    end
+    return C_ChatInfo.InChatMessagingLockdown() == true
+end
+
+--- DEBUG diagnostic: one-line snapshot of every signal feeding the
+--- lockdown belief (messaging verdict + per-type restriction states).
+--- Returns "" when DEBUG is off so hot decision points can call it
+--- unconditionally. Live reads throughout.
+--- @return string
+function Utils:DebugLockdownSnapshot()
+    if not (YapperTable.Config and YapperTable.Config.System
+        and YapperTable.Config.System.DEBUG) then
+        return ""
+    end
+    local policy = YapperTable and YapperTable.LockdownPolicy
+    if policy and type(policy.DescribeLockdown) == "function" then
+        return policy:DescribeLockdown()
+    end
+    return ("InChatMessagingLockdown=%s"):format(
+        tostring(C_ChatInfo.InChatMessagingLockdown() == true))
+end
+
 -- Return true when protected-frame combat restrictions are active.
 function Utils:IsCombatLockdown()
     local policy = YapperTable and YapperTable.LockdownPolicy
@@ -115,6 +147,31 @@ function Utils:IsAnyAddOnRestriction()
     return false
 end
 
+--- Return true while any addon restriction type OTHER than Combat is
+--- enforced. The 12.x Combat type is active through every plain fight,
+--- where chat stays fully usable; handback decisions (keybind suppression,
+--- slash-command drafting) gate on this so a fight does not dead-key
+--- Yapper in the open world.
+--- @return boolean
+function Utils:IsAnyAddOnRestrictionExceptCombat()
+    local policy = YapperTable and YapperTable.LockdownPolicy
+    if policy and type(policy.IsAnyAddOnRestrictionExceptCombatActive) == "function" then
+        return policy:IsAnyAddOnRestrictionExceptCombatActive() == true
+    end
+    return false
+end
+
+--- True when Yapper must hand messaging back to Blizzard: chat messaging
+--- lockdown, or any enforced restriction type other than Combat. Gating
+--- handback decisions on the broad any-restriction probe made the 12.x
+--- Combat type (active through every plain fight) draft slash commands and
+--- suppress the chat keys in the open world until a later restriction lift
+--- restored them.
+--- @return boolean
+function Utils:IsChatHandbackRegime()
+    return self:IsChatLockdown() or self:IsAnyAddOnRestrictionExceptCombat()
+end
+
 -- Return true when either chat-messaging or combat lockdown is active.
 -- Useful for paths that manipulate secure/protected attributes.
 function Utils:IsChatOrCombatLockdown()
@@ -126,11 +183,12 @@ function Utils:IsChatOrCombatLockdown()
 end
 
 -- Chat-family restriction check: chat lockdown OR ANY active addon
--- restriction type (Encounter/ChallengeMode/PvPMatch/Map/Combat). Plain
--- combat lockdown is deliberately excluded: chat stays usable in combat
--- and editbox writes only latch under the 12.x enforcement regime, so
--- hook bodies and open/send paths gate on this rather than
--- IsChatOrCombatLockdown (which would dead-key chat in every fight).
+-- restriction type (Combat/Encounter/ChallengeMode/PvPMatch/Map/Chat).
+-- Taint-guard use only: native-state touch points gate on this so tainted
+-- reads/writes never land while ANY type (including Combat) produces
+-- secrets. Messaging handback decisions must NOT gate on this -- the Combat
+-- type is active through every plain fight -- they use IsChatHandbackRegime
+-- instead.
 function Utils:IsChatOrAnyRestriction()
     return self:IsChatLockdown() or self:IsAnyAddOnRestriction()
 end

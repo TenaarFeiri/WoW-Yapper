@@ -125,9 +125,14 @@ local YapperTable = {}
 -- Config
 YapperTable.Config = { Chat = { STALL_TIMEOUT = 1.5 } }
 
--- Utils stub
+-- Utils stub. IsChatLockdown models the broader regime probe (Chat
+-- restriction type + messaging state); IsChatMessagingLockdown is the
+-- authoritative send-time verdict the queue's gates verify against.
+local regimeLockdown = false
+local messagingLockdown = false
 YapperTable.Utils = {
-    IsChatLockdown  = function() return false end,
+    IsChatLockdown  = function() return regimeLockdown end,
+    IsChatMessagingLockdown = function() return messagingLockdown end,
     GetChatParent   = function() return _G.UIParent end,
     MakeFullscreenAware = function() end,
     DebugPrint      = function(_, ...) end,
@@ -502,6 +507,74 @@ SimulateAckEvent("CHAT_MSG_SAY", "Open world chunk 2.")
 check("Queue complete (open world)", QueueIdle())
 
 Queue.ShowContinuePrompt = origShow  -- restore
+
+-- ===========================================================================
+-- 3b. OPEN_WORLD EMOTE also requires hardware event on every chunk
+-- ===========================================================================
+print("\nTest 3b: OPEN_WORLD EMOTE requires hardware event after each ack")
+
+_G.IsInInstance = function() return false end
+ResetAll()
+
+local emotePromptCount = 0
+local origEmoteShow = Queue.ShowContinuePrompt
+Queue.ShowContinuePrompt = function(self)
+    emotePromptCount = emotePromptCount + 1
+    origEmoteShow(self)
+end
+
+Queue:Enqueue({ "Emote chunk 1.", "Emote chunk 2." }, "EMOTE", "Common", nil)
+Queue:Flush(true)
+check("Emote chunk 1 sent from initial hardware event", #sentMessages == 1)
+
+SimulateAckEvent("CHAT_MSG_EMOTE", "Emote chunk 1.")
+check("Emote ack prompts instead of auto-sending chunk 2", emotePromptCount == 1 and #sentMessages == 1)
+
+Queue:OnOpenChat()
+check("Emote chunk 2 sent after second hardware event", #sentMessages == 2)
+
+SimulateAckEvent("CHAT_MSG_EMOTE", "Emote chunk 2.")
+check("Open-world emote queue complete", QueueIdle())
+
+Queue.ShowContinuePrompt = origEmoteShow
+
+-- ===========================================================================
+-- 3c. Messaging-verdict flap must not stall delivery
+-- ===========================================================================
+print("\nTest 3c: regime-probe flap (IsChatLockdown=true, messaging=false) does not stall")
+
+_G.IsInInstance = function() return true end  -- INSTANCE_LOCAL: auto-continue
+ResetAll()
+
+-- Regime probe reads locked (e.g. a transient Chat-restriction read) while
+-- the authoritative messaging verdict says chat is usable. The queue's
+-- gates verify against the verdict, so delivery must proceed.
+regimeLockdown = true
+messagingLockdown = false
+
+EnqueueSAY({ "Flap chunk 1.", "Flap chunk 2." })
+Queue:Flush(false)
+check("Flap: chunk 1 sent despite regime probe reading locked", #sentMessages == 1)
+
+SimulateAckEvent("CHAT_MSG_SAY", "Flap chunk 1.")
+check("Flap: chunk 2 auto-continues", #sentMessages == 2)
+
+SimulateAckEvent("CHAT_MSG_SAY", "Flap chunk 2.")
+check("Flap: queue completes without stalling", QueueIdle())
+
+-- The real thing: messaging actually locked -> the queue stalls instead of
+-- sending into a block Blizzard will reject anyway.
+regimeLockdown = true
+messagingLockdown = true
+ResetAll()
+
+EnqueueSAY({ "Locked chunk 1.", "Locked chunk 2." })
+Queue:Flush(false)
+check("Real lockdown: nothing sent", #sentMessages == 0)
+check("Real lockdown: queue stalled with prompt", Queue.NeedsContinue == true)
+
+messagingLockdown = false
+regimeLockdown = false
 
 -- ===========================================================================
 -- 4. CancelQueue via API

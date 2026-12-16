@@ -227,6 +227,10 @@ loadModule("Src/EditBox.lua")
 -- ShowHide and the test harness use the internal State object directly.
 loadModule("Src/Hooks/ShowHide.lua")
 loadModule("Src/Multiline.lua")
+-- Handlers.lua owns the lockdown event FSM and the idle handoff timer
+-- (ResetLockdownIdleTimer); it only needs the EditBox hub surface that
+-- EditBox.lua already exposed.
+loadModule("Src/EditBox/Handlers.lua")
 
 local EditBox = YapperTable.EditBox
 local Multiline = YapperTable.Multiline
@@ -528,6 +532,52 @@ check("lockdown end: multiline timers cleared",
 Multiline.Frame = nil
 Multiline.EditBox = nil
 State._current = State.STATES.IDLE
+
+-- ===========================================================================
+-- 8. Lockdown idle timer verifies the regime before drafting
+-- ===========================================================================
+print("\nTest 8: ResetLockdownIdleTimer re-verifies the lockdown")
+
+-- Real lockdown persists through the idle wait: handoff proceeds.
+ResetWorld()
+EditBox:Show(blizzBox)
+EditBox.OverlayEdit:SetText("mid-lockdown compose")
+chatLockdown = true
+EditBox:ResetLockdownIdleTimer()
+check("idle timer armed", EditBox._lockdown.idleTimer ~= nil)
+local handoffTimer = EditBox._lockdown.idleTimer
+handoffTimer.callback(handoffTimer)
+check("real lockdown: handoff fired", EditBox._lockdown.handedOff == true)
+check("real lockdown: draft saved", savedDrafts[#savedDrafts] == "mid-lockdown compose")
+
+-- Lockdown lifted during the idle wait: the overlay must be kept and the
+-- compose session must NOT be drafted (transient probe flap regression).
+ResetWorld()
+EditBox:Show(blizzBox)
+EditBox.OverlayEdit:SetText("flap compose")
+chatLockdown = true
+EditBox:ResetLockdownIdleTimer()
+handoffTimer = EditBox._lockdown.idleTimer
+chatLockdown = false
+handoffTimer.callback(handoffTimer)
+check("lifted lockdown: no handoff", EditBox._lockdown.handedOff == false)
+check("lifted lockdown: no draft", savedDrafts[#savedDrafts] ~= "flap compose")
+check("lifted lockdown: overlay still shown", EditBox.Overlay:IsShown())
+check("lifted lockdown: idle timer cleared", EditBox._lockdown.idleTimer == nil)
+
+-- Chat restriction armed (grace window) with no live lockdown yet: the
+-- pre-enforcement handoff still fires, matching the immediate check.
+ResetWorld()
+EditBox:Show(blizzBox)
+EditBox.OverlayEdit:SetText("grace compose")
+chatLockdown = false
+EditBox._restrictionArmed = true
+EditBox:ResetLockdownIdleTimer()
+handoffTimer = EditBox._lockdown.idleTimer
+handoffTimer.callback(handoffTimer)
+check("armed grace window: handoff fired", EditBox._lockdown.handedOff == true)
+EditBox._restrictionArmed = false
+chatLockdown = false
 
 -- ===========================================================================
 print("\n" .. string.rep("-", 50))

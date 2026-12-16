@@ -47,6 +47,8 @@ local GUILD_HARVEST_CHUNK   = 40
 
 Names._set                 = {}     -- canonical lowercase key -> true
 Names._order               = {}     -- FIFO eviction order
+Names.epoch                = 0      -- bumped on every registry mutation; the
+                                    -- spellcheck verdict memo keys on this
 Names._pendingSweep        = false  -- a sweep was requested while unsafe
 Names._retryScheduled      = false  -- a deferred-sweep retry is queued
 Names._dirtySources        = {}     -- debounced source-specific sweeps
@@ -100,6 +102,9 @@ local function AddKey(self, key)
         local evict = table.remove(self._order, 1)
         self._set[evict] = nil
     end
+    -- Registry mutation: the spellcheck verdict memo keys on this epoch
+    -- (a "not a name" verdict goes stale the moment a name is learned).
+    self.epoch = self.epoch + 1
 end
 
 --- Shared secret check -- also covers secret TABLES (canaccesstable /
@@ -208,6 +213,8 @@ function Names:Clear()
     -- any in-flight chunked harvest is obsolete.
     self._lastGuildCount = nil
     self._guildHarvest = nil
+    -- Registry mutation: invalidate the spellcheck verdict memo.
+    self.epoch = self.epoch + 1
 end
 
 --- Live follow Spellcheck.Enabled. Disabling drops the session buffer and

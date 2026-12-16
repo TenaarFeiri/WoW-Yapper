@@ -36,6 +36,12 @@ GATING_FROM_ROOT=(
     test_keybinds
     test_slash_forwarding
     test_lockdown_fsm
+    test_lockdown_policy_gates
+    test_spellcheck_userdict_fastpath
+    test_spellcheck_prewarm
+    test_spellcheck_build_job
+    test_spellcheck_verdict_memo
+    test_yas_prune_deferral
     test_whisper_tab_target
     test_reply_bn_send
     test_sticky_sync

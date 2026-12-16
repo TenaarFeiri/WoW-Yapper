@@ -657,6 +657,9 @@ function Spellcheck:_RegisterLanguageEngine(familyId, engine, owner)
     -- Engine semantics may have changed: purge everything derived from the
     -- previous engine for this family.
     self:_PurgeEngineCaches(familyId)
+    -- New engine semantics (normalisation, affixes, blocklist hashes)
+    -- change word verdicts: invalidate the verdict memo.
+    self._verdictEpoch = (self._verdictEpoch or 0) + 1
     return true
 end
 
@@ -689,6 +692,8 @@ end
 function Spellcheck:_PurgeEngine(familyId, reason)
     if type(familyId) ~= "string" or familyId == "" then return end
     self._localeCache = nil
+    -- Engine/dictionary removal changes word verdicts: invalidate the memo.
+    self._verdictEpoch = (self._verdictEpoch or 0) + 1
     self._failedEngines = self._failedEngines or {}
     self._failedEngines[familyId] = reason or "purged"
 
@@ -943,10 +948,25 @@ local USER_DICT_STRANDED_KEYS = { "_legacy", "enBASE", "enBase" }
 
 function Spellcheck:GetUserDictStore()
     if type(_G.YapperDB) ~= "table" then return nil end
+
+    -- Fast path: the store structure is already built and no legacy flat
+    -- keys await migration. This getter sits on the per-keystroke spellcheck
+    -- and autocomplete paths (word checks, ghost-text candidates), where the
+    -- unconditional EnsureTable pair + migration scan measured ~2.4k calls
+    -- per multi-chunk post. The two field reads keep the migration trigger
+    -- exact: the slow path runs whenever the structure is missing OR the
+    -- legacy flat keys are present.
+    local sc = _G.YapperDB.Spellcheck
+    local store = sc and sc.Dict
+    if type(store) == "table"
+        and store.AddedWords == nil and store.IgnoredWords == nil then
+        return store
+    end
+
     _G.YapperDB.Spellcheck = Utils:EnsureTable(_G.YapperDB.Spellcheck)
     _G.YapperDB.Spellcheck.Dict = Utils:EnsureTable(_G.YapperDB.Spellcheck.Dict)
 
-    local store = _G.YapperDB.Spellcheck.Dict
+    store = _G.YapperDB.Spellcheck.Dict
 
     -- Legacy Migration: park flat AddedWords/IgnoredWords under "_legacy".
     -- They are merged into the first real locale partition by GetUserDict —
@@ -967,11 +987,23 @@ end
 function Spellcheck:GetUserDict(locale)
     local store = self:GetUserDictStore()
     if not store then return nil end
-    store[locale] = Utils:EnsureTable(store[locale])
+
+    -- Fast path: partition and word lists already ensured. Same per-call
+    -- saving as the store fast path above. The stranded-key fold below
+    -- still runs on every call: it must consume a stranded partition for
+    -- whichever real locale asks first, even when that partition already
+    -- exists -- and in steady state it costs three rawgets.
     local dict = store[locale]
-    dict.AddedWords = Utils:EnsureTable(dict.AddedWords)
-    dict.IgnoredWords = Utils:EnsureTable(dict.IgnoredWords)
-    dict.BlockedWords = Utils:EnsureTable(dict.BlockedWords)
+    if not (type(dict) == "table"
+        and type(dict.AddedWords) == "table"
+        and type(dict.IgnoredWords) == "table"
+        and type(dict.BlockedWords) == "table") then
+        store[locale] = Utils:EnsureTable(store[locale])
+        dict = store[locale]
+        dict.AddedWords = Utils:EnsureTable(dict.AddedWords)
+        dict.IgnoredWords = Utils:EnsureTable(dict.IgnoredWords)
+        dict.BlockedWords = Utils:EnsureTable(dict.BlockedWords)
+    end
 
     -- Fold stranded partitions into the first real locale that asks for them.
     for _, key in ipairs(USER_DICT_STRANDED_KEYS) do
@@ -992,6 +1024,9 @@ end
 
 function Spellcheck:TouchUserDict(dict)
     dict._rev = (dict._rev or 0) + 1
+    -- User word sets feed the IsWordCorrect verdict memo: any mutation
+    -- invalidates it (see Engine.lua's generation check).
+    self._verdictEpoch = (self._verdictEpoch or 0) + 1
 end
 
 --- Converts a word list into a normalized lookup set for $O(1)$ performance.

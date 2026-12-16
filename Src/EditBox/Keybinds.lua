@@ -134,7 +134,8 @@ local function HandleKeybindClick(bindingName, prefillText, syncAttributes)
         -- lockdown start so the native binding already handled this key in
         -- secure context; if our button still fired anyway, dead-keying is
         -- safer than a half-broken tainted open.
-        LogVerbose(bindingName .. ": under restriction, native binding owns the key; ignoring.")
+        LogVerbose(bindingName .. ": under restriction, native binding owns the key; ignoring."
+            .. " " .. tostring(Utils.DebugLockdownSnapshot and Utils:DebugLockdownSnapshot() or ""))
         return
     end
     

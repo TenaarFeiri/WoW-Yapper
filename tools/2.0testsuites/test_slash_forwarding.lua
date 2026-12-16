@@ -57,6 +57,8 @@ _G.strupper = string.upper
 
 local handedOff = false
 local inCombat = false
+local combatRestriction = false     -- 12.x Combat type (plain fights)
+local instancedRestriction = false  -- Map/Encounter/CM/PvP types
 local printedLine
 local YapperTable = {
     EditBox = {
@@ -80,7 +82,9 @@ local YapperTable = {
             if not ok2 then return nil end
             return result
         end,
-        IsAnyAddOnRestriction = function() return false end,
+        IsAnyAddOnRestriction = function()
+            return combatRestriction or instancedRestriction
+        end,
         IsSecret = function() return false end,
         Print = function(_, preset, ...)
             printedLine = table.concat({ preset, ... }, " ")
@@ -94,10 +98,17 @@ local YapperTable = {
         },
     },
 }
--- Mirrors Utils:IsChatOrAnyRestriction() — wired after the table so the
--- local is in scope and the test-7 IsChatLockdown replacement is picked up.
+-- Mirrors the real Utils helpers. IsChatHandbackRegime excludes the 12.x
+-- Combat restriction type, so a plain fight must not draft slash commands;
+-- instanced restrictions (Map/Encounter/CM/PvP) still hand off.
 YapperTable.Utils.IsChatOrAnyRestriction = function()
     return YapperTable.Utils:IsChatLockdown() or YapperTable.Utils:IsAnyAddOnRestriction()
+end
+YapperTable.Utils.IsAnyAddOnRestrictionExceptCombat = function()
+    return instancedRestriction
+end
+YapperTable.Utils.IsChatHandbackRegime = function()
+    return YapperTable.Utils:IsChatLockdown() or instancedRestriction
 end
 
 _G.hash_SecureCmdList = {}
@@ -288,6 +299,31 @@ YapperTable.EditBox:ForwardSlashCommand("/join notachannel")
 check("invalid name still calls JoinPermanentChannel", #joinCalls == 1)
 check("invalid name prints the notice", addedMessages[1] == "CHAT_INVALID_NAME_NOTICE_TEXT")
 joinResult = 7
+
+print("\nTest 17: the 12.x Combat restriction does not draft slash commands")
+-- The Combat type is active through every plain fight; a broad
+-- any-restriction gate here printed "Draft saved" in the open world.
+combatRestriction = true
+handedOff, forwardedText, called = false, nil, false
+YapperTable.EditBox:ForwardSlashCommand("/reload")
+check("Combat-only restriction forwards the command", forwardedText == "/reload" and called == true)
+check("Combat-only restriction does not hand off", handedOff == false)
+combatRestriction = false
+
+print("\nTest 18: instanced restrictions still hand off (taint-safe)")
+instancedRestriction = true
+handedOff, forwardedText = false, nil
+YapperTable.EditBox:ForwardSlashCommand("/reload")
+check("instanced restriction hands control to Blizzard", handedOff == true)
+check("instanced restriction does not forward", forwardedText == nil)
+instancedRestriction = false
+
+print("\nTest 19: chat lockdown still hands off (regime gate)")
+handedOff, forwardedText = false, nil
+YapperTable.Utils.IsChatLockdown = function() return true end
+YapperTable.EditBox:ForwardSlashCommand("/reload")
+check("chat lockdown hands control to Blizzard", handedOff == true)
+YapperTable.Utils.IsChatLockdown = function() return false end
 
 print(("\nResults: %d/%d passed"):format(TESTS - FAILURES, TESTS))
 if FAILURES > 0 then

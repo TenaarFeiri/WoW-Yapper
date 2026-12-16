@@ -53,6 +53,27 @@ After resolving all markers, run `python3 tools/check_doc_refs.py`, inspect the 
 
 ## Gotchas
 
+- Two lockdown-check layers with different jobs — do not interchange them:
+  - `IsChatMessagingLockdown` (live `C_ChatInfo.InChatMessagingLockdown()`)
+    is the authoritative SEND-TIME verdict. Draft/handoff/stall gates
+    (OnEnterPressed, Chat:OnSend/DirectSend/SendPosts, Multiline:Submit,
+    Queue:SendNext/BeginEntry) verify against it; the memoised regime probes
+    can transiently read locked while messaging is still usable, and
+    drafting on such a transient produced "Draft saved" with no combat.
+    Live read by contract — never memoise it (same contract as
+    `Utils:HasRegionalUniqueNames`).
+  - `IsChatHandbackRegime` (messaging lockdown + non-Combat restrictions)
+    decides when Yapper hands keys/messaging BACK to Blizzard (keybind
+    suppression, slash-command drafting). The 12.x `Combat` restriction
+    type is active through every plain fight, so the broad
+    `IsChatOrAnyRestriction` probe reads true in the open world — gating
+    handback on it dead-keyed Yapper until a later restriction lift.
+    `IsChatOrAnyRestriction`/`IsRestricted` remain the TAINT guards for
+    native-state touch points (all types, Combat included).
+- The lockdown FSM's 0.25 s poll and both idle handoff timers must
+  re-verify the regime before drafting: start edges need two consecutive
+  poll reads, and a timer that fires after the lockdown lifted keeps the
+  editor open. Do not "simplify" these into single reads.
 - State-machine style: several modules gate behavior on write-once flags
   (e.g. `EditBox._lockdown.*`). After refactors, grep that every consumed
   flag still has a producer (`rg 'flagName = true'`) — a write-never flag

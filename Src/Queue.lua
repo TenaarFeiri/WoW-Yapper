@@ -82,6 +82,7 @@ local SEND_POLICIES = {
         ackEvent = {
             SAY = "CHAT_MSG_SAY",
             YELL = "CHAT_MSG_YELL",
+            EMOTE = "CHAT_MSG_EMOTE",
         },
     },
     [POLICY_CLASS.HARDWARE_RESTRICTED] = {
@@ -296,6 +297,9 @@ function Queue:ClassifyEntry(entry)
     local chatType = entry and entry.type or "SAY"
 
     if chatType == "EMOTE" then
+        if self:IsOpenWorld() then
+            return POLICY_CLASS.OPEN_WORLD_LOCAL
+        end
         return POLICY_CLASS.EMOTE
     end
 
@@ -487,8 +491,11 @@ function Queue:SendNext(inHardwareEvent)
     end
 
     -- Messaging lockdown (Encounter, PvP, etc.): stall instead of sending
-    -- into a block Blizzard will reject anyway.
-    if YapperTable.Utils and YapperTable.Utils:IsChatLockdown() then
+    -- into a block Blizzard will reject anyway. Verified against the
+    -- messaging verdict itself: a transient regime-probe flap must not
+    -- stall delivery Blizzard would accept.
+    if YapperTable.Utils and YapperTable.Utils.IsChatMessagingLockdown
+        and YapperTable.Utils:IsChatMessagingLockdown() then
         self:ShowContinuePrompt()
         return
     end
@@ -502,8 +509,10 @@ function Queue:BeginEntry(entry)
     self:TrackPendingAck(entry)
 
     -- Lockdown can still flip between SendNext() and dispatch; requeue
-    -- rather than attempt a blocked send.
-    if YapperTable.Utils and YapperTable.Utils:IsChatLockdown() then
+    -- rather than attempt a blocked send. Same messaging-verdict
+    -- verification as SendNext above.
+    if YapperTable.Utils and YapperTable.Utils.IsChatMessagingLockdown
+        and YapperTable.Utils:IsChatMessagingLockdown() then
         self.PendingEntry = nil
         self:ClearPendingAck()
         table_insert(self.Entries, 1, entry)

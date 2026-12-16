@@ -230,6 +230,8 @@ function Spellcheck:RegisterDictionary(locale, data, owner)
 
     -- Availability may have changed: clear the memoised locale resolution.
     self._localeCache = nil
+    -- New dictionary content changes word verdicts: invalidate the memo.
+    self._verdictEpoch = (self._verdictEpoch or 0) + 1
 
     local dict = self.Dictionaries[locale]
     dict["ngramIndex" .. n2] = ngramIndex2

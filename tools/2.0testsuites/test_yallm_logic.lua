@@ -1,6 +1,14 @@
 -- Mock Globals
 _G.YapperDB = {}
 _G.time = os.time
+-- RecordUsage schedules the background consolidation job via C_Timer.After;
+-- a no-op keeps the job manually-driven (tests that need it call
+-- YAS:_ConsolidationStep directly).
+_G.C_Timer = {
+    NewTimer = function() return { Cancel = function() end } end,
+    NewTicker = function() return { Cancel = function() end } end,
+    After = function() end,
+}
 
 local YapperName, YapperTable = "Yapper", {
     Utils = {

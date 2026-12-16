@@ -53,6 +53,26 @@ end
 -- Canonical accessors
 -- ---------------------------------------------------------------------------
 
+-- Per-widget canonical snapshot: the raw widget text, its stripped canonical
+-- form, and the canonical cursor for the last (cursorRaw, displayPos) pair.
+-- Multiple readers per keystroke (spellcheck, autocomplete, label, history,
+-- the text-changed handlers) each paid a full escape-strip and a full cursor
+-- byte-walk; the snapshot lets them share one computation per text state.
+-- Keyed on the raw widget text, so any SetText or keystroke invalidates it
+-- naturally; state lives on the widget, never across widgets. Both cached
+-- values are pure functions of their keys, so a stored pair stays valid for
+-- as long as its key matches. The cursor aspect carries its own raw key
+-- (cursorRaw) because the text and cursor aspects can be cached at
+-- different moments.
+local function Snapshot(box)
+    local snap = box._yapperCanonicalSnap
+    if not snap then
+        snap = {}
+        box._yapperCanonicalSnap = snap
+    end
+    return snap
+end
+
 --- Return the editbox text with display-only escapes removed.
 --- This is what all module logic should read instead of box:GetText().
 --- @param box table  EditBox (overlay or multiline)
@@ -70,18 +90,35 @@ function Recolour.CanonicalText(box)
     if issecretvalue(text) and canaccessvalue(text) ~= true then
         return box._yapperLastCanonical or ""
     end
+
+    local snap = Snapshot(box)
+    if snap.raw == text and snap.canonical ~= nil then
+        -- Same raw text as the last strip: serve the cached canonical.
+        -- The fallback field is refreshed so its semantics stay identical
+        -- to the unconditional strip path below.
+        box._yapperLastCanonical = snap.canonical
+        return snap.canonical
+    end
+
     if text == "" then
         box._yapperLastCanonical = ""
+        snap.raw = text
+        snap.canonical = ""
         return ""
     end
     local Strip = YapperTable.Utils and YapperTable.Utils.StripDisplayEscapes
+    local canonical
     if type(Strip) ~= "function" then
-        box._yapperLastCanonical = text
-        return text
+        canonical = text
+    else
+        canonical = Strip(YapperTable.Utils, text)
     end
-    text = Strip(YapperTable.Utils, text)
-    box._yapperLastCanonical = text
-    return text
+    box._yapperLastCanonical = canonical
+    -- raw and canonical are always stored together, so the hit condition
+    -- above self-validates; pos/cursor carry their own cursorRaw key.
+    snap.raw = text
+    snap.canonical = canonical
+    return canonical
 end
 
 --- Translate a display byte offset (from GetCursorPosition) into a canonical
@@ -169,7 +206,20 @@ function Recolour.CanonicalCursor(box)
     if not box or not box.GetText or not box.GetCursorPosition then return 0 end
     local pos = box:GetCursorPosition()
     if not pos then return 0 end
-    return Recolour.CanonicalCursorFromText(box:GetText() or "", pos)
+    local raw = box:GetText() or ""
+
+    local snap = Snapshot(box)
+    if snap.cursorRaw == raw and snap.pos == pos and snap.cursor ~= nil then
+        return snap.cursor
+    end
+    local cursor = Recolour.CanonicalCursorFromText(raw, pos)
+    -- Only the cursor aspect is touched here: raw and canonical are always
+    -- written together by the text paths, so their hit condition keeps
+    -- self-validating regardless of cursor-aspect updates.
+    snap.cursorRaw = raw
+    snap.pos = pos
+    snap.cursor = cursor
+    return cursor
 end
 
 --- Canonical text and canonical cursor in a single read of the widget.
@@ -180,11 +230,31 @@ end
 function Recolour.CanonicalTextAndCursor(box)
     if not box or not box.GetText then return "", 0 end
     local raw = box:GetText() or ""
-    local Strip = YapperTable.Utils and YapperTable.Utils.StripDisplayEscapes
-    local text = (type(Strip) == "function" and raw ~= "") and Strip(YapperTable.Utils, raw) or raw
     local pos = box.GetCursorPosition and box:GetCursorPosition()
+    local snap = Snapshot(box)
+
+    local text
+    if snap.raw == raw and snap.canonical ~= nil then
+        text = snap.canonical
+    else
+        local Strip = YapperTable.Utils and YapperTable.Utils.StripDisplayEscapes
+        text = (type(Strip) == "function" and raw ~= "") and Strip(YapperTable.Utils, raw) or raw
+        if snap.raw == raw then
+            snap.canonical = text
+        else
+            snap.raw = raw
+            snap.canonical = text
+        end
+    end
     if not pos then return text, #text end
-    return text, Recolour.CanonicalCursorFromText(raw, pos)
+
+    if snap.pos == pos and snap.cursor ~= nil then
+        return text, snap.cursor
+    end
+    local cursor = Recolour.CanonicalCursorFromText(raw, pos)
+    snap.pos = pos
+    snap.cursor = cursor
+    return text, cursor
 end
 
 -- ---------------------------------------------------------------------------
